@@ -54,6 +54,16 @@ describe('createDelegationParameters', () => {
     expect(desc).toContain('Defaults to true');
     expect(desc).toContain('durable subagent id');
   });
+
+  it('forceContinuable documents the background default on a one-shot instance and its fallback', () => {
+    const schema = createDelegationParameters(
+      { enableRunInBackground: true, backgroundMode: 'one-shot' },
+      { forceContinuable: true },
+    );
+    const desc = (schema.run_in_background as { description?: string } | undefined)?.description;
+    expect(desc).toContain('Defaults to true');
+    expect(desc).toContain('Falls back to a foreground wait');
+  });
 });
 
 describe('createDelegationOutputSchema', () => {

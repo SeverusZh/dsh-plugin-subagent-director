@@ -55,6 +55,7 @@ export const CharacterCardSchema = z.object({
   notes: optionalText(CARD_LIMITS.notesLength),
   enabled: z.boolean().optional(),
   neverClose: z.boolean().optional(),
+  mainAgentEditable: z.boolean().optional(),
   source: z.enum(['local', 'import', 'legacy', 'builtin']).optional(),
   createdAt: z.string().trim().max(80).optional(),
   updatedAt: z.string().trim().max(80).optional(),

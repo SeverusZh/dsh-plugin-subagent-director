@@ -292,7 +292,7 @@ describe('real cordis probe — card search tools are Director-gated', () => {
     const registry = tools.included[0];
     expect(registry).toBeDefined();
     const names = registry!.getAll().map((definition) => definition.name);
-    for (const name of ['subagent_card_create', 'subagent_card_search', 'subagent_card_get']) {
+    for (const name of ['subagent_card_create', 'subagent_card_search', 'subagent_card_get', 'subagent_card_update']) {
       expect(names).toContain(name);
     }
     const directorAgent = { id: 'director-1', ctx: { director: true }, session: { header: {} } };
@@ -304,6 +304,7 @@ describe('real cordis probe — card search tools are Director-gated', () => {
       'subagent_card_create',
       'subagent_card_get',
       'subagent_card_search',
+      'subagent_card_update',
     ]);
     expect(registry!.getAll(workerAgent)).toEqual([]);
   });

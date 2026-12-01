@@ -29,6 +29,7 @@
 | `notes` | 否 | 仅供人阅读，不发送给模型 |
 | `enabled` | 否 | 默认 true；停用卡不参与委派 |
 | `neverClose` | 否 | 默认 false；为 true 时永不进入关闭池，由设置页的「永不入池」开关维护 |
+| `mainAgentEditable` | 否 | 默认 true；关闭后主代理不能用 `subagent_card_update` 改动该卡，设置页仍可编辑 |
 | `source` | 否 | `local` / `import` / `legacy`；`builtin` 仅供代码内置卡 |
 | `createdAt` / `updatedAt` | 否 | ISO-8601，由 Host 维护 |
 
@@ -95,6 +96,9 @@ Director Mode 内置一张 id 为 `director` 的角色卡：
   段 `subagent-director:character-card` 仅对该子会话渲染卡片快照；
 - 前台委派在结束后释放绑定；可持续子代理保留绑定，供后续 `send_message` 继续使用；
 - 编辑卡片不会改写已运行子代理的提示词快照；
+- 主代理修改卡片走 `subagent_card_update`：补丁语义，省略字段保持不变，可选文本传空串清空，
+  `tags` 传空数组清空；身份、`enabled`、`neverClose`、模型路由与 `mainAgentEditable` 不可由模型改写；
+- 命中多张同名卡片时拒绝并列出候选 id；内置 `director` 卡与关闭 `mainAgentEditable` 的卡片一律拒绝；
 - 不支持预留子会话 id 的外部传输会把提示词附加到任务文本，并给出警告。
 
 ## 旧角色迁移
@@ -155,9 +159,9 @@ idleDays = (now - (lastUsedAt ?? createdAt)) / 一天
 进入关闭池不等于删除：卡片仍可被显式 id 委派，成功委派一次后会刷新最近使用并自动回到使用中；
 也可以在设置页将卡片设为永不入池。非导演会话的提示词不会列出关闭池卡片，只会提示关闭池数量。
 
-## 导演检索工具
+## 导演卡片工具
 
-Director Mode 额外注册两个工具，只有导演主代理可见，且在白名单内：
+Director Mode 额外注册四个卡片工具，只有导演主代理可见，且在白名单内：
 
 - `subagent_card_search`：参数 `query`、`tags`、`includeClosed`、`limit`。`query` 大小写不敏感地匹配
   名称、id、标签、推荐/不推荐指引与备注；`tags` 取 AND；`limit` 默认 8、上限 25。默认不返回关闭池，
@@ -165,10 +169,17 @@ Director Mode 额外注册两个工具，只有导演主代理可见，且在白
   最近使用时间、标签、模型以及前 160 字的推荐指引；名称截断到 48 字符，标签最多 4 个且每个不超过
   16 字符，模型路由不超过 80 字符，完整内容用 `subagent_card_get` 读取；
 - `subagent_card_get`：按卡片 id 或精确名称返回完整字段与统计状态，包括推荐/不推荐指引、固定系统
-  提示词、persona、备注、标签、模型路由、Agent Preset、`enabled` 与 `neverClose`。
+  提示词、persona、备注、标签、模型路由、Agent Preset、`enabled`、`neverClose` 与
+  `mainAgentEditable`；内置 `director` 卡输出 `mainAgentEditable: false`，与更新一律被拒的行为一致；
+- `subagent_card_create`：在没有任何匹配卡片时新建一张卡，写入名称、推荐/不推荐指引、固定系统
+  提示词与可选工作预设，并把 `mainAgentEditable` 显式写为 true；
+- `subagent_card_update`：按 id 或唯一精确名称给一张已有卡打补丁，参数为 `id` 加
+  `name`、`delegation_guidance`、`avoid_guidance`、`system_prompt`、`persona`、
+  `agent_preset`、`tags`、`emoji`、`notes`；空补丁、内置卡、锁定卡与多张同名都会被拒绝。
 
 导演契约要求先检索再决定：先 `subagent_card_search`，需要全文时 `subagent_card_get`，能复用或
-恢复已有卡片就不新建；只有在没有匹配卡片时才调用 `subagent_card_create`。
+恢复已有卡片就不新建；指引或提示词需要修正时用 `subagent_card_update`；只有在没有匹配卡片时
+才调用 `subagent_card_create`。
 
 ## 提示词预算
 

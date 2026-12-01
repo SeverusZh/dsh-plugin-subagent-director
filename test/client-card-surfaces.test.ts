@@ -153,6 +153,15 @@ describe('card editor avatar picker', () => {
 });
 
 describe('localized diagnostics', () => {
+  it('keeps the main-agent edit switch on by default and mirrors a locked card', () => {
+    const open = renderEditor();
+    expect(open).toContain('Allow main agent to edit');
+    expect((open.match(/type="checkbox" checked=""/g) ?? []).length).toBe(2);
+    const locked = renderEditor({ card: card('locked', 'Locked', { mainAgentEditable: false }) });
+    expect(locked).toContain('Allow main agent to edit');
+    expect((locked.match(/type="checkbox" checked=""/g) ?? []).length).toBe(1);
+  });
+
   it('renders localized storage copy instead of the host English message', () => {
     const html = renderPage(readyState({
       cards: [],

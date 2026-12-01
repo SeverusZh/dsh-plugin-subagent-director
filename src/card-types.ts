@@ -99,6 +99,8 @@ export interface CharacterCard {
   enabled?: boolean;
   /** Keep the card out of the closed pool regardless of idle time or use count. */
   neverClose?: boolean;
+  /** Whether the main agent may change this card with subagent_card_update. Default true. */
+  mainAgentEditable?: boolean;
   /** Provenance of this card; `builtin` is reserved for code-defined cards. */
   source?: 'local' | 'import' | 'legacy' | 'builtin';
   /** ISO-8601 creation time, managed by the Host. */
@@ -280,6 +282,11 @@ export function cardAccentOf(card: Pick<CharacterCard, 'id' | 'accent'>): CardAc
 /** Whether a card can be offered for delegation. */
 export function isCardEnabled(card: Pick<CharacterCard, 'enabled'>): boolean {
   return card.enabled !== false;
+}
+
+/** Whether the main agent may update this card. Absent on older records means true. */
+export function isMainAgentEditable(card: Pick<CharacterCard, 'mainAgentEditable'>): boolean {
+  return card.mainAgentEditable !== false;
 }
 
 /** Whether the card carries any child-only prompt text. */

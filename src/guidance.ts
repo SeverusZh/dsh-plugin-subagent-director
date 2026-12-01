@@ -105,7 +105,7 @@ interface GuidanceStats {
 function headerLines(director: boolean, stats: GuidanceStats): string[] {
   const lines: string[] = director
     ? [
-        'Director Mode card policy — every subagent must be started through one of these character cards. Respect each card\'s recommended and not-recommended conditions. Before creating a card, search the library with subagent_card_search and read a candidate with subagent_card_get; reuse an existing card when it fits, and call subagent_card_create only when nothing matches. A closed-pool card returns to active after one successful delegation to its id.',
+        'Director Mode card policy — every subagent must be started through one of these character cards. Respect each card\'s recommended and not-recommended conditions. Before creating a card, search the library with subagent_card_search and read a candidate with subagent_card_get; reuse an existing card when it fits, repair a wrong card with subagent_card_update, and call subagent_card_create only when nothing matches. A card the user locked against main-agent edits rejects subagent_card_update. A closed-pool card returns to active after one successful delegation to its id.',
         'Reference cards by their bracketed id, never by display name; when the user names a card by its display name, map it to that id.',
       ]
     : [

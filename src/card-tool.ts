@@ -120,6 +120,7 @@ export function createCardCreateTool(options: {
           systemPrompt: args.system_prompt,
           ...(agentPreset !== undefined && agentPreset.length > 0 ? { agentPreset } : { agentPreset: workerPreset }),
           enabled: true,
+          mainAgentEditable: true,
           source: 'local' as const,
         },
         { create: true },

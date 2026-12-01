@@ -7,11 +7,14 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 
+import { TIMELINE_PLANNING_TOOLS } from './timeline.js';
+
 /** Global tools the Director main agent may call in addition to configured ones. */
 export const DIRECTOR_ALLOWED_TOOLS = [
   'subagent_card_create',
   'subagent_card_search',
   'subagent_card_get',
+  'subagent_card_update',
   'close_subagent',
   'list_agents',
   'wait_agent',
@@ -22,6 +25,7 @@ export const DIRECTOR_ALLOWED_TOOLS = [
   'team_task_list',
   'team_task_get',
   'team_task_update',
+  ...TIMELINE_PLANNING_TOOLS,
 ] as const;
 
 /** Names the Director tool catalog may keep for one configured delegation tool. */

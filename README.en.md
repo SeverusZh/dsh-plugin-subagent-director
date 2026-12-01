@@ -17,7 +17,7 @@
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **Latest release 0.8.5**: [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.8.5) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **Latest release 0.10.0**: [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.10.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -128,6 +128,7 @@ main agent reads and the fixed role prompt the child session receives. Core fiel
 - `delegationGuidance`: guidance shown to the main agent;
 - `agentPreset`: optional DSH Agent Preset for tool composition;
 - `neverClose`: keep the card out of the closed pool;
+- `mainAgentEditable`: on by default; when off, the main agent cannot change the card with `subagent_card_update` while the settings page still can;
 - `enabled` / `notes` / `createdAt` / `updatedAt`: state and human-only information.
 
 Cards are saved as per-record JSON and can be imported or exported one at a time or in bulk.
@@ -184,7 +185,8 @@ tool. Select 「导演模式」 as the session preset to enter it. DSH does not 
 third-party preset metadata at runtime, so the declared Chinese label is shown in every
 locale.
 
-- The main agent keeps only orchestration tools: `subagent_role`, `subagent_card_create`,
+- The main agent keeps only orchestration tools: `subagent_role`, `subagent_card_search` /
+  `subagent_card_get` / `subagent_card_create` / `subagent_card_update`,
   `close_subagent`, `list_agents` / `send_message` / `wait_agent`, `ask_user_question`,
   and the Agent Teams task board; `session_send_message` is limited to cross-session
   orchestration. A host-side allowlist narrows the tool catalog and rejects every other tool at execution,
@@ -194,15 +196,29 @@ locale.
   `subagent_role` override makes `role` required in Director sessions. The main agent first
   calls `subagent_card_search` (and `subagent_card_get` when full text is needed), reuses an
   existing card, or restores a closed-pool card through one successful delegation; only when
-  no card matches does it call `subagent_card_create` and delegate to the returned id.
+  no card matches does it call `subagent_card_create` and delegate to the returned id. It
+  repairs wrong guidance or a stale child prompt with `subagent_card_update`, and a card the
+  user locked against main-agent edits rejects that call.
   Legacy `roles` are not accepted in Director Mode; migrate them to cards.
+- Delegations run in the background by default: `subagent_role` returns a durable subagent id
+  immediately and the runtime reports the outcome as a completion notice. Use `send_message`
+  when a teammate must act again and `wait_agent` to yield; never poll and never block. A
+  transport that cannot keep the child conversation, or an instance with background execution
+  disabled, degrades the call to a foreground wait whose result arrives in the tool response.
+- With the official Timeline plugin enabled, the Director main agent may and must maintain the
+  shared task tree: save tasks before delegating, carry `Timeline: tree=<id>; tasks=<ids>` in
+  every assignment, record worker progress and blockers itself, save progress before
+  `wait_agent`, and call `timeline_pull` before the final answer.
 - The built-in `director` card appears only in Director session guidance and role
   resolution; it is not shown in the settings page, not exported, and cannot be
   overridden by a same-id card. It coordinates decomposition-heavy work and binds the
   `director` preset by default, forming another delegation layer; ordinary cards that
   bind no preset fall back to `standard`.
 - New Director root sessions enable Agent Teams by default; multi-worker work uses the
-  shared task board, write scopes, and owners.
+  shared task board, write scopes, and owners, and a task-board change does not wake
+  `wait_agent`, so use `send_message` when a teammate must act. Without Agent Teams the
+  session degrades to background delegations plus completion notices and never references the
+  task-board tools.
 - The main agent must not take over a failed subagent's task. It retries with a corrected
   card or prompt, reassigns through the team, or reports the blocker with evidence.
 - Children run on the `standard` preset by default; a card may set `agentPreset` to
@@ -243,12 +259,12 @@ The first two are **two separate namespaces**; do not confuse them when configur
 
 ## 🧩 兼容性 / Compatibility
 
-Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.2.2-rc.2"`**, and every `@deepseek-ai/dsh-*` peer is likewise `>=0.2.2-rc.2`:
+Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.2.3-alpha.3"`**, and `@deepseek-ai/dsh-tools` is likewise `>=0.2.3-alpha.3`:
 
 | DSH version | Status |
 | --- | --- |
 | 0.2.2-rc.5 | ✅ compatibility claim (0.8.0 baseline; not re-verified on this runtime) |
-| 0.2.3-alpha.2 | ✅ typecheck / 340 tests / build / existing Cordis probes |
+| 0.2.3-alpha.3 | ✅ typecheck / 484 tests / build / isolated-preset and bridge probes |
 
 > Only versions that were **actually run** are listed; untested versions are omitted.
 
@@ -258,7 +274,7 @@ v0.7.0 targets DSH **0.2.2-rc.2+** and fixes the delegation crash caused by the 
 
 ```bash
 npm install
-npm test          # vitest (340 tests)
+npm test          # vitest (484 tests)
 npm run typecheck
 npm run build     # host(tsc) + client(rolldown bundle)
 ```
