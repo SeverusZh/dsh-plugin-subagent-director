@@ -35,7 +35,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent';
-import { defineTool, type ParameterSchemaSpec, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools';
+import { defineTool, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import { SessionId } from '@deepseek-ai/dsh-session';
@@ -85,21 +85,35 @@ export interface DelegationToolArgs {
   run_in_background?: boolean;
 }
 
+/** The exact model-facing parameter map, kept concrete so tool inference stays precise. */
+export type DelegationToolParameters = {
+  description: { type: 'string'; required: true; description: string };
+  prompt: { type: 'string'; required: true; description: string };
+  role: { type: 'string'; required?: true; description: string };
+  provider: { type: 'string'; description: string };
+  model: { type: 'string'; description: string };
+  reasoningEffort: { type: 'string'; description: string };
+  run_in_background?: { type: 'boolean'; description: string };
+};
+
 /**
  * Build the model-facing tool parameter schema given a config. Exposed as a
  * pure function so unit tests can assert the model-visible shape without a live
  * context: description/prompt are required; role/provider/model/reasoningEffort
  * are optional; run_in_background appears only when enableRunInBackground is not
- * false. In continuable mode its description notes the default of true and the
- * durable-child-id return shape (mirrors dsh-tool-subagent's wording).
+ * false. In continuable mode its description notes the default of true, the
+ * durable-child-id return shape, and the foreground fallback a transport without
+ * prepareContinuable produces. The tool built by createDelegationTool uses this
+ * same builder, so the tested shape is the shipped shape.
  */
+
 export function createDelegationParameters(
   config: Pick<DirectorConfig, 'enableRunInBackground' | 'backgroundMode'>,
-  options: { requireRole?: boolean } = {},
-): ParameterSchemaSpec {
-  const continuable = (config.backgroundMode ?? 'one-shot') === 'continuable';
+  options: { requireRole?: boolean; forceContinuable?: boolean } = {},
+): DelegationToolParameters {
+  const continuable = options.forceContinuable === true || (config.backgroundMode ?? 'one-shot') === 'continuable';
   const requireRole = options.requireRole === true;
-  const parameters: ParameterSchemaSpec = {
+  const parameters: DelegationToolParameters = {
     description: {
       type: 'string',
       required: true,
@@ -128,7 +142,7 @@ export function createDelegationParameters(
     parameters.run_in_background = {
       type: 'boolean',
       description: continuable
-        ? 'Whether to run in the background and return a durable subagent id immediately. Defaults to true. Set false to wait for the result when your next action depends on it.'
+        ? 'Whether to run in the background and return a durable subagent id immediately. Defaults to true. Set false to wait for the result when your next action depends on it. Falls back to a foreground wait when the transport cannot keep the child conversation.'
         : 'Whether to run as a background job and return its id. Defaults to false; collect with job_output or stop with job_kill.',
     };
   }
@@ -418,11 +432,18 @@ export function createDelegationTool(options: {
   directorGuard?: (agent: Agent) => boolean;
   /** Transport used by Director sessions; independent preset composition requires a spawn-like provider. */
   directorProvider?: string;
+  /**
+   * Director-plane instances default every call to the background regardless of
+   * the composition default, so the parent can keep working until the runtime
+   * reports the child.
+   */
+  forceContinuable?: boolean;
 }) {
   const { ctx, config, provider, getSettings, cards } = options;
   const requireRole = options.requireRole === true;
   const backgroundEnabled = config.enableRunInBackground !== false;
-  const continuable = (config.backgroundMode ?? 'one-shot') === 'continuable';
+  const forceContinuable = options.forceContinuable === true;
+  const continuable = forceContinuable || (config.backgroundMode ?? 'one-shot') === 'continuable';
   const toolName = config.toolName ?? 'subagent_role';
   const providerName = config.subagentProvider ?? 'spawn';
 
@@ -433,44 +454,10 @@ export function createDelegationTool(options: {
       'Resolves the model through call -> card -> default -> inherit; the card\'s fixed system prompt and persona are injected into that child session. ' +
       (backgroundEnabled
         ? continuable
-          ? ' This tool runs in the background by default, immediately returns a durable subagent id, and keeps the child conversation available for later turns. When that run settles, the runtime sends the parent a notice containing its outcome and any final assistant message; `send_message` starts a later turn in the same child conversation. Set `run_in_background: false` only when your next action depends on receiving the result.'
+          ? ' This tool runs in the background by default, immediately returns a durable subagent id, and keeps the child conversation available for later turns. When that run settles, the runtime sends the parent a notice containing its outcome and any final assistant message; `send_message` starts a later turn in the same child conversation. Set `run_in_background: false` only when your next action depends on receiving the result. A transport that cannot keep a background child conversation makes the call wait for the result instead of returning an id.'
           : ' This call waits for the result by default. Set `run_in_background: true` to return a job id; collect with `job_output` and stop with `job_kill`.'
         : ' This call waits for the subagent and returns its result.'),
-    parameters: {
-      description: {
-        type: 'string',
-        required: true,
-        description: 'A short (3-5 word) description of the delegated task, for display.',
-      },
-      prompt: {
-        type: 'string',
-        required: true,
-        description: "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs.",
-      },
-      role: {
-        type: 'string',
-        ...(requireRole ? { required: true } : {}),
-        description: requireRole
-          ? 'Character-card id (required in Director Mode). Search the library with subagent_card_search first; create a card with subagent_card_create only when nothing matches.'
-          : 'Character-card id (optional). Falls back to the configured default card when unset.',
-      },
-      provider: {
-        type: 'string',
-        description: 'LLM provider route override (optional). Explicit provider/model win over a role binding. Must match a route with a registered adapter.',
-      },
-      model: { type: 'string', description: 'Model id override (optional). Explicit provider/model win over a role binding.' },
-      reasoningEffort: { type: 'string', description: 'Reasoning-effort override (optional). Adapter serving the route decides support.' },
-      ...(backgroundEnabled
-        ? {
-            run_in_background: {
-              type: 'boolean',
-              description: continuable
-                ? 'Whether to run in the background and return a durable subagent id immediately. Defaults to true. Set false to wait for the result when your next action depends on it.'
-                : 'Whether to run as a background job and return its id. Defaults to false; collect with job_output or stop with job_kill.',
-            },
-          }
-        : {}),
-    },
+    parameters: createDelegationParameters(config, { requireRole, forceContinuable }),
     output: {
       schema: {
         oneOf: [
@@ -640,7 +627,15 @@ export function createDelegationTool(options: {
         maxDepth,
       });
 
-      const decision = resolveDelegationMode(args, { backgroundEnabled, continuable });
+      let decision = resolveDelegationMode(args, { backgroundEnabled, continuable });
+      // A continuable instance must never hand back a job id its caller cannot
+      // collect: without a kept child conversation the call waits for the result.
+      if (decision.runInBackground && continuable && transportProvider.prepareContinuable === undefined) {
+        warnings.push(
+          `${ERROR_PREFIX} transport "${transportName}" cannot keep a background child conversation; this delegation waits for the result instead`,
+        );
+        decision = { runInBackground: false, route: 'foreground' };
+      }
 
       let childId: SessionId | undefined;
       let cardBindingStarted = false;

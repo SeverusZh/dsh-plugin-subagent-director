@@ -17,7 +17,7 @@
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **最新发布 0.9.2**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.9.2) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **最新发布 0.10.0**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.10.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -135,6 +135,7 @@ subagent_role({ role: "translator", prompt: "把 README.md 翻译成英文" })
 - `avoidGuidance`：给主代理看的不推荐委派场景；
 - `agentPreset`：可选的 DSH Agent Preset，用于工具组合；
 - `neverClose`：设为永不进入关闭池；
+- `mainAgentEditable`：缺省开启；关闭后主代理不能用 `subagent_card_update` 改动该卡，设置页仍可编辑；
 - `enabled` / `notes` / `createdAt` / `updatedAt`：状态与人读信息。
 
 卡片以 per-record JSON 保存，可单张或批量导入导出。导出集合示例：
@@ -182,21 +183,32 @@ Director Mode 是 0.8.5 引入的 **Agent Preset**，不再是命令或工具。
 「导演模式」即可进入。DSH 不会对第三方预设的 `name` / `description` 做运行时翻译，
 因此菜单统一显示插件声明的中文名称。
 
-- 主代理只保留编排面工具：`subagent_role`、`subagent_card_create`、`close_subagent`、
+- 主代理只保留编排面工具：`subagent_role`、`subagent_card_search` / `subagent_card_get` /
+  `subagent_card_create` / `subagent_card_update`、`close_subagent`、
   `list_agents` / `send_message` / `wait_agent`、`ask_user_question` 与 Agent Teams
   任务板；`session_send_message` 仅用于跨会话编排。宿主侧按白名单收窄工具目录并在执行层拦截其他工具，包括动态挂载的 MCP 工具，因此主代理
   不能调用 bash、文件读写/搜索、技能、workflow 或内置 subagent。
 - 每个子代理必须由角色卡唤起：Director 会话中的 `subagent_role` 使用 agent scope
   覆盖为 `role` 必填；主代理先调用 `subagent_card_search` 检索（需要全文时用
   `subagent_card_get`），优先复用已有卡片或通过一次成功委派恢复关闭池卡片；没有匹配
-  卡片时才调用 `subagent_card_create` 建卡，再用返回的 id 委派。旧 `roles` 在
+  卡片时才调用 `subagent_card_create` 建卡，再用返回的 id 委派；指引或固定提示词需要
+  修正时用 `subagent_card_update` 打补丁，被用户锁定主代理编辑的卡片会拒绝该调用。
+  旧 `roles` 在
   Director 下不参与委派，需先迁移为角色卡。
+- 委派默认后台执行：`subagent_role` 返回可持续子代理 id 后主代理继续工作，结果由运行时的
+  结算通知送达；需要让子代理推进时用 `send_message`，需要让出等待时用 `wait_agent`，
+  不轮询、不阻塞。传输不保留子会话、或实例关闭后台执行时，调用降级为前台等待，结果直接在
+  工具返回中给出。
+- 启用官方时间线插件后，导演主代理被允许并被要求维护共享任务树：先保存任务再委派，
+  委派提示词带 `Timeline: tree=<id>; tasks=<ids>`，子代理的进展与阻塞由主代理落库，
+  `wait_agent` 之前保存进度，最终答复前调用 `timeline_pull`。
 - 内置导演卡 `director` 只出现在 Director 会话的指引与 role 解析中；设置面板不展示、
   导出不包含，也不能被同 id 卡片覆盖。它用于需要拆解和协调的任务，默认绑定
   `director` 预设，作为可继续向下委派的导演层；普通卡片未绑定预设时才回退
   `standard`。
 - 新 Director 根会话默认开启 Agent Teams；多子代理任务使用共享任务板、write scope 与
-  owner。
+  owner，任务板变更不会唤醒 `wait_agent`，需要推进时用 `send_message`；未开启 Agent Teams
+  时退化为后台委派 + 结算通知，不引用任务板工具。
 - 子代理失败时主代理不得接手其任务：重写卡片或提示词重试、通过团队重新分派，或带证据
   向用户报告阻塞。
 - 子代理默认在 `standard` 预设上运行；卡片可以用 `agentPreset` 指定其他工作预设。
@@ -235,7 +247,7 @@ DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines
 
 | DSH 版本 | 状态 |
 | --- | --- |
-| 0.2.3-alpha.3 | ✅ typecheck / 451 测试 / 构建 / 隔离实例预设与桥接实测 |
+| 0.2.3-alpha.3 | ✅ typecheck / 484 测试 / 构建 / 隔离实例预设与桥接实测 |
 
 > 只列出**实际跑过**的版本；未实测的不列。
 
@@ -245,7 +257,7 @@ v0.9.2 起实现与声明都以 DSH **0.2.3-alpha.3** 为下限；0.9.1 的声�
 
 ```bash
 npm install
-npm test          # vitest（340 用例）
+npm test          # vitest（484 用例）
 npm run typecheck
 npm run build     # host(tsc) + client(rolldown bundle)
 ```

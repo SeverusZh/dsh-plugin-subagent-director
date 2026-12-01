@@ -35,8 +35,9 @@ import { DIRECTOR_PRESET_ID, isDirectorAgent } from './director.js';
 import { registerDirectorPreset } from './director-preset.js';
 import { applyDirectorPolicy, restrictDirectorWorkTools } from './director-policy.js';
 import { applyDirectorToolGuard } from './director-guard.js';
-import { shouldEnableDirectorTeam } from './director-team.js';
+import { isTeamEnabled, shouldEnableDirectorTeam } from './director-team.js';
 import { CARD_CREATE_TOOL_NAME, createCardCreateTool } from './card-tool.js';
+import { CARD_UPDATE_TOOL_NAME, createCardUpdateTool } from './card-update-tool.js';
 import {
   CARD_GET_TOOL_NAME,
   CARD_SEARCH_TOOL_NAME,
@@ -82,12 +83,30 @@ export {
 } from './director-preset.js';
 export {
   applyDirectorPolicy,
+  type DirectorPolicyOptions,
+  type DirectorPolicyProbes,
   DIRECTOR_POLICY_ORDER,
   DIRECTOR_POLICY_SECTION,
   renderDirectorPolicy,
   restrictDirectorWorkTools,
 } from './director-policy.js';
+export {
+  TIMELINE_PLANNING_TOOLS,
+  TIMELINE_PROBE_TOOL,
+  hasTimelinePlanning,
+  renderTimelineDirective,
+} from './timeline.js';
 export { CARD_CREATE_TOOL_NAME, createCardCreateTool, type CardCreateArgs } from './card-tool.js';
+export {
+  CARD_UPDATE_FIELDS,
+  CARD_UPDATE_TOOL_NAME,
+  applyCardUpdate,
+  changedUpdateFields,
+  createCardUpdateTool,
+  normalizeUpdateTags,
+  type CardUpdateArgs,
+  type CardUpdateField,
+} from './card-update-tool.js';
 export {
   CARD_GET_TOOL_NAME,
   CARD_SEARCH_DEFAULT_LIMIT,
@@ -273,9 +292,16 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   // contributions are gated by the live agent's preset id. The execution guard
   // evaluates that preset on every call, so preset switches apply immediately.
   registerDirectorPreset(ctx);
-  applyDirectorPolicy(ctx, (agent) => isDirectorAgent(ctx, agent), toolName);
+  applyDirectorPolicy(ctx, (agent) => isDirectorAgent(ctx, agent), toolName, {
+    team: (agent) => isTeamEnabled(ctx, agent),
+  });
   applyDirectorToolGuard(ctx, (agent) => isDirectorAgent(ctx, agent), toolName);
-  const cardToolNames = [CARD_CREATE_TOOL_NAME, CARD_SEARCH_TOOL_NAME, CARD_GET_TOOL_NAME];
+  const cardToolNames = [
+    CARD_CREATE_TOOL_NAME,
+    CARD_SEARCH_TOOL_NAME,
+    CARD_GET_TOOL_NAME,
+    CARD_UPDATE_TOOL_NAME,
+  ];
   const cardTools = new AgentToolRegistry();
   ctx.effect(
     () =>
@@ -295,6 +321,10 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   ctx.effect(
     () => cardTools.register(createCardGetTool({ cards })),
     'subagent-director: card get tool',
+  );
+  ctx.effect(
+    () => cardTools.register(createCardUpdateTool({ cards })),
+    'subagent-director: card update tool',
   );
   ctx.effect(() => ctx.tools.include(cardTools), 'subagent-director: card tool registry');
 
@@ -431,6 +461,7 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
             getSettings,
             cards,
             requireRole: true,
+            forceContinuable: true,
             includeBuiltInCards: true,
             defaultWorkerPreset: config.directorWorkerPreset ?? 'standard',
             directorProvider: config.directorProvider ?? 'spawn',
@@ -454,6 +485,18 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
       if (isDirectorAgent(ctx, live)) syncDirectorAgent(live, true);
     }
   };
+
+  /**
+   * Whether one captured agent is still the live Director session.
+   * @param agent - agent captured before an awaited step.
+   * @returns false once the preset changed or the registered agent identity
+   * differs; a host without an agents lookup only answers the preset question.
+   */
+  const isStillDirector = (agent: Agent): boolean => {
+    const agents = ctx.get('agents') as { get?(id: string): Agent | undefined } | undefined;
+    if (agents?.get !== undefined && agents.get(String(agent.id)) !== agent) return false;
+    return isDirectorAgent(ctx, agent);
+  };
   refreshDirectorRestrictions = (): void => {
     if (refreshingRestrictions) return;
     const agents = ctx.get('agents') as { list?: () => Agent[] } | undefined;
@@ -473,21 +516,51 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
       }, 0);
     }
   };
-  (ctx as unknown as { on(event: 'tools/change', listener: () => void): () => void }).on('tools/change', () => {
+  const scheduleDirectorRefresh = (): void => {
     if (refreshingRestrictions || restrictionRefreshScheduled) return;
     restrictionRefreshScheduled = true;
     setTimeout(() => {
       restrictionRefreshScheduled = false;
       refreshDirectorRestrictions();
     }, 0);
-  });
+  };
+  (ctx as unknown as { on(event: 'tools/change', listener: () => void): () => void }).on(
+    'tools/change',
+    scheduleDirectorRefresh,
+  );
+  // The Team tool provider adds per-agent tools without emitting tools/change,
+  // so the Director allow-list is also recomputed from the logged mode change.
+  (ctx as unknown as {
+    on(
+      event: 'session/event',
+      listener: (session: unknown, event: { type?: string }) => void,
+      options: { global: boolean },
+    ): () => void;
+  }).on(
+    'session/event',
+    (_session, event) => {
+      if (event?.type === 'team/mode') scheduleDirectorRefresh();
+    },
+    { global: true },
+  );
   refreshDirectorShadows();
   refreshDirectorRestrictions();
 
   ctx.on('agent/created', async ({ agent }) => {
     const director = isDirectorAgent(ctx, agent);
-    syncDirectorAgent(agent, director);
-    if (director) await ensureDirectorTeam(agent);
+    if (!director) {
+      syncDirectorAgent(agent, false);
+      return;
+    }
+    try {
+      // Enable the board first: the allow-list is computed from the tools visible
+      // at that moment, and Team tools are added per agent once the mode is on.
+      await ensureDirectorTeam(agent);
+      if (!isStillDirector(agent)) return;
+      syncDirectorAgent(agent, true);
+    } catch {
+      /* a superseded or disposed agent leaves no Director state to install */
+    }
   });
   ctx.on('agent/disposed', ({ agent }) => {
     const id = String(agent.id);
@@ -513,9 +586,27 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
     const agent = agents?.get(sessionId);
     if (agent === undefined) return;
     const director = preset === DIRECTOR_PRESET_ID;
-    syncDirectorAgent(agent, director);
+    if (!director) {
+      syncDirectorAgent(agent, false);
+      return;
+    }
     // The selection event is emitted inside the session append that records it;
-    // Team changes append to the same log and must wait for that publication.
-    if (director) queueMicrotask(() => void ensureDirectorTeam(agent));
+    // Team changes append to the same log and must wait for that publication
+    // before the catalog is narrowed, so the first narrowing already sees the
+    // task-board tools instead of converging through a later refresh.
+    queueMicrotask(() => {
+      void (async () => {
+        try {
+          await ensureDirectorTeam(agent);
+          // The preset may have changed or the agent may have been disposed while
+          // the board was being enabled; a stale continuation must not re-install
+          // Director tooling over the newer selection.
+          if (!isStillDirector(agent)) return;
+          syncDirectorAgent(agent, true);
+        } catch {
+          /* a superseded selection is dropped instead of rejecting unhandled */
+        }
+      })();
+    });
   });
 }

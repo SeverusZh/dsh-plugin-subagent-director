@@ -12,7 +12,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 
 import type { CardService } from './card-store.js';
 import type { RankedCard } from './card-weight.js';
-import { isCardEnabled, type CharacterCard } from './card-types.js';
+import { isCardEnabled, isMainAgentEditable, type CharacterCard } from './card-types.js';
 
 /** Model-facing search tool name. */
 export const CARD_SEARCH_TOOL_NAME = 'subagent_card_search';
@@ -299,7 +299,7 @@ export function createCardGetTool(options: { cards: CardService; now?: () => num
   return defineTool({
     name: CARD_GET_TOOL_NAME,
     description:
-      'Read one character card by id or exact display name. Returns the full delegation guidance, avoid guidance, child system prompt, persona, notes, tags, model route, Agent Preset, enabled and neverClose flags, plus its state, weight, use count, last use, and idle days. Use it after ' +
+      'Read one character card by id or exact display name. Returns the full delegation guidance, avoid guidance, child system prompt, persona, notes, tags, model route, Agent Preset, enabled, neverClose and mainAgentEditable flags, plus its state, weight, use count, last use, and idle days. Use it after ' +
       CARD_SEARCH_TOOL_NAME +
       ' to read guidance that the prompt truncated, and before reusing or creating a card.',
     parameters: {
@@ -319,6 +319,7 @@ export function createCardGetTool(options: { cards: CardService; now?: () => num
           state: { type: 'string', required: true },
           enabled: { type: 'boolean', required: true },
           neverClose: { type: 'boolean', required: true },
+          mainAgentEditable: { type: 'boolean', required: true },
           score: { type: 'number', required: true },
           uses: { type: 'integer', required: true },
           lastUsedAt: { type: 'string', required: true },
@@ -337,7 +338,7 @@ export function createCardGetTool(options: { cards: CardService; now?: () => num
       render: (_args, value) => {
         const lines = [
           value.name + ' [' + value.id + '] state=' + value.state + ' score=' + String(value.score) + ' uses=' + String(value.uses),
-          'enabled=' + String(value.enabled) + ' neverClose=' + String(value.neverClose) + (value.lastUsedAt.length > 0 ? ' lastUsed=' + value.lastUsedAt : ''),
+          'enabled=' + String(value.enabled) + ' neverClose=' + String(value.neverClose) + ' mainAgentEditable=' + String(value.mainAgentEditable) + (value.lastUsedAt.length > 0 ? ' lastUsed=' + value.lastUsedAt : ''),
           'Use when: ' + value.delegationGuidance,
         ];
         if (value.avoidGuidance.length > 0) lines.push('Do not use when: ' + value.avoidGuidance);
@@ -378,6 +379,7 @@ export function createCardGetTool(options: { cards: CardService; now?: () => num
         state: entry.state,
         enabled: isCardEnabled(card),
         neverClose: card.neverClose === true,
+        mainAgentEditable: card.source === 'builtin' ? false : isMainAgentEditable(card),
         score: round(entry.score, 2),
         uses: entry.uses,
         lastUsedAt: entry.lastUsedAt ?? '',

@@ -2,6 +2,37 @@
 
 本项目的所有显著变更都会记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.10.0 - 2026-12-01
+
+### 新增
+
+- **时间线兼容** — 官方时间线插件启用后，导演主代理可用 `timeline_tree` / `timeline_tasks` /
+  `timeline_pull` / `timeline_read` / `timeline_reply`，契约段同时要求维护共享任务树：
+  先保存任务再委派、委派提示词带 `Timeline: tree=<id>; tasks=<ids>`、子代理的进展与阻塞由
+  主代理落库、等待前保存进度、最终答复前 `timeline_pull` 并复查一次阻塞依赖。判定以该会话
+  可见的工具目录为准，探测失败按未开启处理；未开启时整块不渲染，契约中不出现 `timeline_*` 字样。
+- **角色卡修改工具** — 导演主代理新增 `subagent_card_update`，补丁语义修改已有卡片：只允许
+  `name`、`delegation_guidance`、`avoid_guidance`、`system_prompt`、`persona`、
+  `agent_preset`、`tags`、`emoji`、`notes`；身份、启用状态、永不入池、模型路由与
+  主代理编辑锁不可由模型改写，内置 `director` 卡、锁定卡、多张同名与空补丁都会被拒绝。
+- **每卡主代理编辑开关** — 卡片新增 `mainAgentEditable`（缺省 true，旧数据缺字段同样视为开启），
+  设置页卡片编辑器「高级」区提供开关；关闭后 `subagent_card_update` 对该卡一律拒绝，设置页
+  仍可编辑。`subagent_card_get` 输出暴露该字段，新建卡显式写入 true。
+
+### 变更
+
+- **导演委派改为通知驱动** — Director 作用域的 `subagent_role` 默认后台执行：新增
+  `forceContinuable`，只作用于 agent scope 内的 shadow 工具，全局 `backgroundMode` 默认值
+  不变。传输缺少 `prepareContinuable` 或实例关闭后台执行时降级为前台等待，结果直接在工具
+  返回中给出并记入委派日志；契约与工具描述都写明该降级，要求依赖结算通知、用 `send_message`
+  推进、用 `wait_agent` 让出，禁止轮询与阻塞。
+- **Agent Teams 条件化与顺序修正** — 启用时契约要求使用共享任务板并在核对证据后收尾，未开启时
+  不引用任务板工具；新的 Director 会话先开启 Teams 再按可见工具重算工具面，并监听
+  `team/mode` 变化重算，避免团队工具被旧白名单挡住。
+- **内置导演卡文案** — 第 3 条改为后台委派与通知驱动，与主契约一致。
+- **设置页文案** — 新增「允许主代理修改」开关与中英文说明。
+- 本机 alpha.3：484 项测试、typecheck、构建通过。
+
 ## 0.9.2 - 2026-11-29
 
 ### 兼容性

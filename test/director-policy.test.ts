@@ -6,14 +6,29 @@ import {
 } from '../src/director-policy.js';
 
 describe('Director contract section', () => {
-  it('states the card-first, no-takeover, and Agent Teams rules', () => {
+  it('states the card-first, no-takeover, and notification-driven rules', () => {
     const text = renderDirectorPolicy('subagent_role');
     expect(text).toContain('subagent_card_create');
     expect(text).toContain('Do not take over a failed subagent');
-    expect(text).toContain('Agent Teams is available');
     expect(text).toContain('Every delegation prompt must be self-contained');
     expect(text).toContain('returns to active after one successful delegation');
+    expect(text).toContain('Delegate in the background by default');
+    expect(text).toContain('Never poll for it');
+    expect(text).toContain('wait_agent');
+    expect(text).toContain('send_message');
+    expect(text).toContain('returns the result in its own response');
+    expect(text).toContain('background execution is disabled');
     expect(text).not.toContain('unpin');
+  });
+
+  it('renders the task-board rule only while Agent Teams is on', () => {
+    const on = renderDirectorPolicy('subagent_role', { team: true });
+    expect(on).toContain('Agent Teams is available');
+    expect(on).toContain('shared task board');
+    const off = renderDirectorPolicy('subagent_role', { team: false });
+    expect(off).toContain('Agent Teams is off');
+    expect(off).not.toContain('shared task board');
+    expect(off).not.toContain('team_task_');
   });
 
   it('renders only for Director agents', () => {

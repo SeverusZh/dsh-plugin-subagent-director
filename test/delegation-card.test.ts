@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createDelegationTool } from '../src/delegation-tool.js';
+import { createDelegationParameters, createDelegationTool } from '../src/delegation-tool.js';
 import { CardService } from '../src/card-store.js';
 import type { CardService as CardServiceType } from '../src/card-store.js';
 import { createCardService } from './card-fixtures.js';
@@ -24,6 +24,7 @@ function harness(options: {
   directorGuard?: boolean;
   agentPresetCapability?: boolean;
   failStart?: boolean;
+  forceContinuable?: boolean;
 }) {
   const cardsCreated = createCardService();
   const cards = cardsCreated.service;
@@ -112,6 +113,7 @@ function harness(options: {
     defaultWorkerPreset: options.defaultWorkerPreset,
     includeBuiltInCards: options.includeBuiltInCards === true,
     directorGuard: options.directorGuard === true ? () => true : undefined,
+    forceContinuable: options.forceContinuable === true,
   });
   const exec = {
     agent: { id: 'parent-1', options: { provider: 'p', model: 'm' } },
@@ -520,5 +522,62 @@ describe('card usage recording', () => {
       ),
     ).rejects.toThrow(/does not support independent preset selection/);
     expect(h.cards.cardUsage('preset-card')).toBeUndefined();
+  });
+});
+
+describe('Director notification-driven delegation', () => {
+  it('ships exactly the declared builder shape and documents the foreground fallback', () => {
+    const h = harness({ continuable: true, forceContinuable: true });
+    const compiled = h.tool as unknown as {
+      description: string;
+      parameters: { properties: Record<string, unknown>; required: string[] };
+    };
+    const declared = createDelegationParameters(
+      { enableRunInBackground: true, backgroundMode: 'one-shot' },
+      { requireRole: false, forceContinuable: true },
+    );
+    expect(Object.keys(compiled.parameters.properties).sort()).toEqual(Object.keys(declared).sort());
+    expect(compiled.parameters.required.sort()).toEqual(['description', 'prompt']);
+    expect(compiled.description).toContain('wait for the result instead of returning an id');
+  });
+
+  it('defaults a Director-plane call to the background without an explicit flag', async () => {
+    const h = harness({ continuable: true, forceContinuable: true });
+    await h.cards.ready();
+    await h.cards.put(
+      { id: 'reviewer', name: 'Reviewer', delegationGuidance: 'Review.', systemPrompt: 'Prompt.' },
+      { create: true },
+    );
+    const result = await (h.tool as { execute: (args: unknown, exec: unknown) => Promise<unknown> }).execute(
+      { description: 'review', prompt: 'Work', role: 'reviewer' },
+      h.exec,
+    );
+    expect(result).toMatchObject({ kind: 'continuable' });
+    expect(h.calls[0]?.delivery).toBe('parent');
+    expect(h.calls[0]?.promptAtStart).toContain('Character card: Reviewer');
+  });
+
+  it('still honours an explicit foreground call', async () => {
+    const h = harness({ continuable: true, forceContinuable: true });
+    await h.cards.ready();
+    await h.cards.put({ id: 'reviewer', name: 'Reviewer', delegationGuidance: 'Review.' }, { create: true });
+    const result = await (h.tool as { execute: (args: unknown, exec: unknown) => Promise<unknown> }).execute(
+      { description: 'review', prompt: 'Work', role: 'reviewer', run_in_background: false },
+      h.exec,
+    );
+    expect(result).toMatchObject({ kind: 'foreground' });
+    expect(h.calls[0]?.delivery).toBe('caller');
+  });
+
+  it('degrades a Director-plane call to a foreground wait when the transport cannot keep the child', async () => {
+    const h = harness({ continuable: false, forceContinuable: true });
+    await h.cards.ready();
+    await h.cards.put({ id: 'reviewer', name: 'Reviewer', delegationGuidance: 'Review.' }, { create: true });
+    const result = await (h.tool as { execute: (args: unknown, exec: unknown) => Promise<unknown> }).execute(
+      { description: 'review', prompt: 'Work', role: 'reviewer' },
+      h.exec,
+    );
+    expect(result).toMatchObject({ kind: 'foreground' });
+    expect(h.calls[0]?.delivery).toBe('caller');
   });
 });

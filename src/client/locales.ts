@@ -164,6 +164,8 @@ export type SubagentDirectorKey =
   | 'cardNotesHint'
   | 'cardEnabled'
   | 'cardEnabledHint'
+  | 'cardMainAgentEditable'
+  | 'cardMainAgentEditableHint'
   | 'cardAdvanced'
   | 'cardCreate'
   | 'cardSave'
@@ -444,6 +446,8 @@ export const en: Record<SubagentDirectorKey, string> = {
   "cardNotesHint": "Human-only notes. Never sent to a model.",
   "cardEnabled": "Enabled",
   "cardEnabledHint": "Disabled cards remain stored but are not offered for delegation.",
+  "cardMainAgentEditable": "Allow main agent to edit",
+  "cardMainAgentEditableHint": "When off, the Director main agent cannot change this card with subagent_card_update; the settings page still can.",
   "cardAdvanced": "Advanced",
   "cardCreate": "Create card",
   "cardSave": "Save",
@@ -725,6 +729,8 @@ export const zh: Record<SubagentDirectorKey, string> = {
   "cardNotesHint": "仅供人阅读，不会发送给模型。",
   "cardEnabled": "启用",
   "cardEnabledHint": "停用的卡片仍会保留，但不会被用于委派。",
+  "cardMainAgentEditable": "允许主代理修改",
+  "cardMainAgentEditableHint": "关闭后导演模式主代理不能用 subagent_card_update 改动这张卡；设置页仍可编辑。",
   "cardAdvanced": "高级",
   "cardCreate": "创建角色卡",
   "cardSave": "保存",

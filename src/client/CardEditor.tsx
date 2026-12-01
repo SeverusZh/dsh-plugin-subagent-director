@@ -62,6 +62,7 @@ interface Draft {
   avoidGuidance: string;
   notes: string;
   enabled: boolean;
+  mainAgentEditable: boolean;
 }
 
 function blankDraft(): Draft {
@@ -81,6 +82,7 @@ function blankDraft(): Draft {
     avoidGuidance: '',
     notes: '',
     enabled: true,
+    mainAgentEditable: true,
   };
 }
 
@@ -102,6 +104,7 @@ function draftOf(card: CharacterCard | undefined): Draft {
     avoidGuidance: card.avoidGuidance ?? '',
     notes: card.notes ?? '',
     enabled: card.enabled !== false,
+    mainAgentEditable: card.mainAgentEditable !== false,
   };
 }
 
@@ -216,6 +219,7 @@ export function CardEditor(props: CardEditorProps): JSX.Element | null {
       accent: draft.accent,
       ...(draft.notes.trim().length > 0 ? { notes: draft.notes.trim() } : {}),
       enabled: draft.enabled,
+      mainAgentEditable: draft.mainAgentEditable,
       source: card?.source ?? 'local',
       ...(card?.createdAt !== undefined ? { createdAt: card.createdAt } : {}),
     };
@@ -475,6 +479,17 @@ export function CardEditor(props: CardEditorProps): JSX.Element | null {
               <span>
                 <strong>{t('cardEnabled')}</strong>
                 <span className="sd-note">{t('cardEnabledHint')}</span>
+              </span>
+            </label>
+            <label className="sd-toggle">
+              <input
+                type="checkbox"
+                checked={draft.mainAgentEditable}
+                onChange={(event) => set('mainAgentEditable', event.target.checked)}
+              />
+              <span>
+                <strong>{t('cardMainAgentEditable')}</strong>
+                <span className="sd-note">{t('cardMainAgentEditableHint')}</span>
               </span>
             </label>
           </section>

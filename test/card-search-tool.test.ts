@@ -217,6 +217,7 @@ describe('subagent_card_get', () => {
       state: 'active',
       enabled: true,
       neverClose: false,
+      mainAgentEditable: true,
       uses: 4,
       delegationGuidance: 'Use card reviewer.',
       tags: 'code,review',
@@ -241,6 +242,18 @@ describe('subagent_card_get', () => {
     const h = await harness([disabled]);
     const value = await h.run(h.get, { id: 'disabled' });
     expect(value.enabled).toBe(false);
+  });
+
+  it('reports the built-in Director card as not editable by the main agent', async () => {
+    const h = await harness([reviewer]);
+    const builtin = await h.run(h.get, { id: 'director' });
+    expect(builtin).toMatchObject({ id: 'director', source: 'builtin', mainAgentEditable: false, neverClose: false });
+  });
+
+  it('reports a locked card as not editable by the main agent', async () => {
+    const h = await harness([card('locked', { name: 'Locked', mainAgentEditable: false })]);
+    const value = await h.run(h.get, { id: 'locked' });
+    expect(value.mainAgentEditable).toBe(false);
   });
 
   it('fails with a search-first hint for an unknown card', async () => {
