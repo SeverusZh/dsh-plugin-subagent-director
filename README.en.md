@@ -17,7 +17,7 @@
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **Latest release 0.10.0**: [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.10.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **Latest release 0.11.0**: [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -28,6 +28,8 @@
 - **Hot configuration reload** — changes in settings.yaml / the plugin config page take effect immediately, no restart needed;
 - **Character cards** — each card packages a name, model binding, fixed system prompt, persona, recommended/not-recommended delegation guidance, tags, and an optional Agent Preset; one JSON file per card, independent of the plugin's public configuration;
 - **Fixed role prompt** — the child session receives the card's fixed system prompt and persona; a running child keeps the snapshot it started with, so editing a card never rewrites it;
+- **Prompt layering** — the card pool is injected by audience and visible tool surface: Director roots and Director children get the compact index, ordinary children get no pool by default, and a non-Director root gets the full index only when a card consumer is visible; rules and status rows are separate sections, and the index is ordered by card id for a stable prefix;
+- **Durable role facts** — the card snapshot is written into the child session log, so later turns, compaction rebuilds, and cold resumes resolve the same text through receipt → binding → latest committed text and never trigger a withdrawal notice;
 - **Import, export, batch** — single or batch JSON import/export with skip/overwrite/keep-both conflict policies, plus batch enable, disable, delete, and export;
 - **Legacy role migration** — one action converts the old `roles` into cards while preserving the default role, persona, and model binding; legacy tool-set data is kept as a note;
 - **Weight and closed pool** — cards are weighted by successful delegations and idle time; cards idle too long, or used at most once and then idle for 30 days, leave the rendered prompt for the closed pool while explicit delegation by id still works; the default card, imported/migrated cards, and `neverClose` cards stay exempt;
@@ -106,10 +108,23 @@ the default configuration, override the main entry by id:
     enableRunInBackground: true
     backgroundMode: one-shot     # one-shot 或 continuable
     maxDepth: 3
+    promptLayering: layered      # layered (default) or legacy (full pool, release on settle)
+    cardPoolAudience: main-and-director # or all-delegators (also inject into ordinary children)
+    cardPoolDetail: compact      # index detail for Director audiences; or full
 ```
 
 > Note: do not add these two entries with `- insert:` again, or startup fails with
 > `duplicate loader entry id`.
+
+Under the default `layered` mode the pool follows the card consumption surface, not the
+subagent flag: Director roots and Director children get the compact index (fields 160/96,
+section cap 2600 characters), ordinary children get no pool, and a non-Director root gets the
+full index (fields 480/480, cap 6000) only when `subagent_role` or a `subagent_card_*` tool is
+visible; an unreadable tool catalog counts as no surface and is reported. The constant rules
+live in `subagent-director:cards-policy`, the status rows keep the old
+`subagent-director:cards` name, and rows are ordered by card id so ranking changes never
+reorder the prefix. Set `promptLayering: legacy` to restore the old full pool and
+release-on-settle behavior; a restart applies the change.
 
 Character cards are **not** stored in the configuration above: they live in the DSH storage
 domain `subagent_director`, one JSON document per card (by default under
@@ -264,7 +279,7 @@ Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declar
 | DSH version | Status |
 | --- | --- |
 | 0.2.2-rc.5 | ✅ compatibility claim (0.8.0 baseline; not re-verified on this runtime) |
-| 0.2.3-alpha.3 | ✅ typecheck / 484 tests / build / isolated-preset and bridge probes |
+| 0.2.3-alpha.3 | ✅ typecheck / 538 tests / build / real headless layered and legacy comparison |
 
 > Only versions that were **actually run** are listed; untested versions are omitted.
 
@@ -274,7 +289,7 @@ v0.7.0 targets DSH **0.2.2-rc.2+** and fixes the delegation crash caused by the 
 
 ```bash
 npm install
-npm test          # vitest (484 tests)
+npm test          # vitest (538 tests)
 npm run typecheck
 npm run build     # host(tsc) + client(rolldown bundle)
 ```

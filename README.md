@@ -17,7 +17,7 @@
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **最新发布 0.10.0**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.10.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **最新发布 0.11.0**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -30,6 +30,8 @@
 - **配置热更新** —— settings.yaml / 插件配置页的改动即时生效，无需重启；
 - **角色卡** —— 每张卡打包名称、模型绑定、固定系统提示词、persona、推荐/不推荐委派指引、标签与可选 Agent Preset；一张卡一个 JSON 文件，独立于插件公共配置；
 - **固定角色提示词** —— 委派时为该子会话注入固定系统提示词与 persona；运行中的子代理保持启动时的提示词快照，编辑卡片不会改写它；
+- **提示词分层** —— 卡池按受众与可见工具面注入：Director 根与 Director 子代理读取 compact 索引，普通子代理默认零卡池，非 Director 根仅在可见卡片消费面时读取 full 索引；规则段与状态段分离，索引按卡片 id 稳定排序；
+- **角色事实常驻** —— 卡片快照写入子会话日志，续轮、压缩重建与冷恢复按“回执 → 绑定 → 最近已提交文本”解析同一段文本，不再触发撤回通知；
 - **导入导出与批量操作** —— 单卡或批量 JSON 导入导出、跳过/覆盖/保留两者冲突策略，批量启用、停用、删除与导出；
 - **旧角色迁移** —— 一键把旧版 `roles` 转为角色卡，保留默认角色、persona 与模型绑定，旧工具集信息转为备注；
 - **权重与关闭池** —— 卡片按成功委派次数与空闲时间计算权重；闲置过久或仅用过一次再闲置 30 天的卡片进入关闭池，不再占用主代理提示词，但显式按 id 委派仍然可用；默认卡、导入/迁移卡与 `neverClose` 卡豁免；
@@ -113,10 +115,21 @@ subagent_role({ role: "translator", prompt: "把 README.md 翻译成英文" })
     directorProvider: spawn      # Director 模式的传输；需支持独立 Agent Preset
     directorWorkerPreset: standard # 卡片未绑定工作预设时的默认值
     directorTeamDefault: true    # 新 Director 会话默认开启 Agent Teams
+    promptLayering: layered      # layered（默认）或 legacy（回退全量卡池与前台释放）
+    cardPoolAudience: main-and-director # 或 all-delegators（普通子代理也注入卡池）
+    cardPoolDetail: compact      # Director 受众索引详细度；或 full
 ```
 
 > 注意：不要再用 `- insert:` 添加这两个条目，否则启动会报
 > `duplicate loader entry id`。
+
+提示词分层在 `layered`（默认）下按“卡片消费面”而非“是否子代理”注入：Director 根与
+Director 子代理得到 compact 索引（字段 160/96，段上限 2600 字符），普通子代理默认零卡池，
+非 Director 根只有在工具目录可见 `subagent_role` 或 `subagent_card_*` 时才得到 full 索引
+（字段 480/480，段上限 6000 字符）；工具目录不可读时按无消费面处理并告警。规则段
+`subagent-director:cards-policy` 与状态索引段 `subagent-director:cards` 分离，索引按
+卡片 id 升序，排名变化不再导致整段重排。配置 `promptLayering: legacy` 可恢复旧的全量
+卡池与前台结束释放绑定的行为，重启生效。
 
 角色卡数据**不在**上述配置中：它由 DSH 存储域 `subagent_director` 持久化，每张卡
 一个 JSON 文档（默认位于 `<storage-root>/subagent_director/cards/<id>.json`）。
@@ -247,7 +260,7 @@ DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines
 
 | DSH 版本 | 状态 |
 | --- | --- |
-| 0.2.3-alpha.3 | ✅ typecheck / 484 测试 / 构建 / 隔离实例预设与桥接实测 |
+| 0.2.3-alpha.3 | ✅ typecheck / 538 测试 / 构建 / 真实 headless 实例 layered 与 legacy 对照 |
 
 > 只列出**实际跑过**的版本；未实测的不列。
 
@@ -257,7 +270,7 @@ v0.9.2 起实现与声明都以 DSH **0.2.3-alpha.3** 为下限；0.9.1 的声�
 
 ```bash
 npm install
-npm test          # vitest（484 用例）
+npm test          # vitest（538 用例）
 npm run typecheck
 npm run build     # host(tsc) + client(rolldown bundle)
 ```

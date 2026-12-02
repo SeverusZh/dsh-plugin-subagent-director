@@ -800,8 +800,10 @@ export class CardService {
     if (this.bindings.size <= MAX_BINDINGS) return;
     const ordered = [...this.bindings.values()].sort((a, b) => {
       const kept = (binding: CardPromptBinding): number => (binding.retained === true ? 1 : 0);
+      const resumable = (binding: CardPromptBinding): number => (binding.continuable === true ? 1 : 0);
       return (
         kept(a) - kept(b) ||
+        resumable(a) - resumable(b) ||
         (a.lastSeenAt ?? a.createdAt) - (b.lastSeenAt ?? b.createdAt) ||
         a.createdAt - b.createdAt
       );

@@ -115,6 +115,7 @@ export {
   writeCardReceipt,
   type CardReceipt,
   type CardReceiptReader,
+  type CardReceiptWriteResult,
 } from './card-receipt.js';
 export { DIRECTOR_CARD_ID, DIRECTOR_PRESET_ID, isDirectorAgent } from './director.js';
 export { BUILTIN_DIRECTOR_CARD } from './director-card.js';
@@ -352,7 +353,7 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
         if (existing !== undefined && existing.cardId === binding.cardId && existing.boundAt === binding.createdAt) {
           return;
         }
-        writeCardReceipt(session, {
+        const written = writeCardReceipt(session, {
           version: CARD_RECEIPT_VERSION,
           cardId: binding.cardId,
           cardName: binding.cardName,
@@ -361,6 +362,12 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
           ...(binding.parentSessionId !== undefined ? { parentSessionId: binding.parentSessionId } : {}),
           boundAt: binding.createdAt,
         });
+        if (!written.ok) {
+          ctx.logger.warn(
+            '[' + name + '] could not record the card receipt for session ' +
+              String(session.id) + ': ' + (written.reason ?? 'unknown reason'),
+          );
+        }
       } catch (error) {
         ctx.logger.warn(
           '[' + name + '] could not record the card receipt: ' +
@@ -443,7 +450,9 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   );
 
   // A disposed child may have been released by its parent/teardown instead of
-  // close_subagent; drop the stale receipt so the registry does not retain it.
+  // close_subagent; always drop the stale resident receipt. Layered mode keeps
+  // the card fact itself for the child session lifetime; only the legacy path
+  // still drops an ephemeral binding here.
   ctx.on('agent/disposed', ({ agent }) => {
     forgetResident(String(agent.id));
     // Layered mode keeps the child's card fact for the session lifetime; only

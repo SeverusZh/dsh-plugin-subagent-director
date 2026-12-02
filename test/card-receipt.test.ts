@@ -1,0 +1,118 @@
+/**
+ * Contract tests for the durable card receipt: the plugin record write, the
+ * host-only projection fold, and the reader used by the card prompt section.
+ */
+import { describe, expect, it } from 'vitest';
+import { Session, SessionId } from '@deepseek-ai/dsh-session';
+import {
+  CARD_RECEIPT_PROJECTION_KEY,
+  CARD_RECEIPT_RECORD_TYPE,
+  registerCardReceiptProjection,
+  renderCardReceipt,
+  writeCardReceipt,
+  type CardReceipt,
+} from '../src/card-receipt.js';
+
+const receipt: CardReceipt = {
+  version: 1,
+  cardId: 'alpha',
+  cardName: 'Alpha',
+  systemPrompt: 'ALPHA ROLE',
+  persona: 'ALPHA PERSONA',
+  boundAt: 1000,
+};
+
+function sessionOf(id: string): Session {
+  return Session.create(SessionId(id));
+}
+
+function eventOf(type: string, data: unknown): unknown {
+  return { type, seq: 0, time: 1, data, ignorable: true };
+}
+
+async function projectionHarness() {
+  let definition: {
+    key: string;
+    init(header: unknown, inherited: unknown): unknown;
+    apply(state: unknown, event: unknown): unknown;
+  } | undefined;
+  let current: unknown = null;
+  const audits: string[] = [];
+  const ctx = {
+    get: (name: string) =>
+      name === 'sessionProjections'
+        ? {
+            register: async (candidate: typeof definition) => {
+              definition = candidate;
+              return { stateOf: () => current };
+            },
+          }
+        : undefined,
+  } as never;
+  const reader = registerCardReceiptProjection(ctx, (message) => audits.push(message));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return {
+    reader,
+    definition: () => definition,
+    setState: (value: unknown) => {
+      current = value;
+    },
+    audits,
+  };
+}
+
+describe('card receipt record', () => {
+  it('appends exactly one plugin record to the child log', () => {
+    const session = sessionOf('child-1');
+    expect(writeCardReceipt(session, receipt)).toEqual({ ok: true });
+    const log = (session as unknown as { surface: { log: readonly { type: string; data: unknown }[] } }).surface.log;
+    expect(log.filter((event) => event.type === CARD_RECEIPT_RECORD_TYPE)).toHaveLength(1);
+    expect(log[0]?.data).toMatchObject({ cardId: 'alpha', systemPrompt: 'ALPHA ROLE' });
+  });
+
+  it('rejects a receipt that fails schema validation with a reason', () => {
+    const result = writeCardReceipt(sessionOf('child-2'), { ...receipt, version: 2 } as unknown as CardReceipt);
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('schema');
+  });
+
+  it('renders the fixed child prompt from a receipt', () => {
+    const text = renderCardReceipt(receipt);
+    expect(text).toContain('Character card: Alpha');
+    expect(text).toContain('ALPHA ROLE');
+    expect(text).toContain('ALPHA PERSONA');
+  });
+});
+
+describe('card receipt projection', () => {
+  it('registers under the host-only key and folds the matching record', async () => {
+    const harness = await projectionHarness();
+    const definition = harness.definition()!;
+    expect(definition.key).toBe(CARD_RECEIPT_PROJECTION_KEY);
+    expect(definition.init({}, 0)).toBeNull();
+    const folded = definition.apply(null, eventOf(CARD_RECEIPT_RECORD_TYPE, receipt));
+    expect(folded).toMatchObject({ cardId: 'alpha', boundAt: 1000 });
+    expect(definition.apply(folded, eventOf('user/message', receipt))).toBe(folded);
+  });
+
+  it('ignores a malformed record payload', async () => {
+    const harness = await projectionHarness();
+    const definition = harness.definition()!;
+    expect(definition.apply(null, eventOf(CARD_RECEIPT_RECORD_TYPE, { cardId: 'alpha' }))).toBeNull();
+  });
+
+  it('reads the projected receipt once the handle is ready', async () => {
+    const harness = await projectionHarness();
+    harness.setState(receipt);
+    expect(harness.reader.receiptOf(sessionOf('child-1'))).toMatchObject({ cardId: 'alpha' });
+    harness.setState({ cardId: 'broken' });
+    expect(harness.reader.receiptOf(sessionOf('child-1'))).toBeUndefined();
+  });
+
+  it('audits an absent projection registry', () => {
+    const audits: string[] = [];
+    const reader = registerCardReceiptProjection({ get: () => undefined } as never, (message) => audits.push(message));
+    expect(reader.receiptOf(sessionOf('child-1'))).toBeUndefined();
+    expect(audits.some((message) => message.includes('projection registry'))).toBe(true);
+  });
+});

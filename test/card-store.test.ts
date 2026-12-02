@@ -267,6 +267,21 @@ describe('active prompt bindings', () => {
     expect(service.binding('child-1')).toBeUndefined();
     expect(service.bindingCount()).toBe(500);
   });
+
+  it('keeps a continuable binding over a plain one when retained is not set', async () => {
+    for (let index = 0; index < 501; index += 1) {
+      await service.beginBinding({
+        sessionId: 'legacy-' + String(index),
+        cardId: 'a',
+        cardName: 'A',
+        continuable: index === 0,
+        createdAt: index + 1,
+      });
+    }
+    expect(service.binding('legacy-0')?.continuable).toBe(true);
+    expect(service.binding('legacy-1')).toBeUndefined();
+    expect(service.bindingCount()).toBe(500);
+  });
 });
 
 describe('built-in director card', () => {
