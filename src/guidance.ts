@@ -16,14 +16,26 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { Session } from '@deepseek-ai/dsh-session';
 import type { CharacterCard } from './card-types.js';
 import { isCardEnabled } from './card-types.js';
 import { rankCards, type RankedCard } from './card-weight.js';
 import { DIRECTOR_CARD_ID } from './director.js';
+import { readAudienceFacts, type AudienceFacts } from './prompt-audience.js';
+import type { RoleTemplate } from './route-resolver.js';
 import { danglingDefaultRoleWarning, type SubagentDirectorSettings } from './settings.js';
 
 /** Prompt order: after the deployment persona prefix, before plan/tool policy. */
 export const GUIDANCE_SECTION_ORDER = 117;
+
+/** Prompt order of the constant card-pool rules; the index follows it. */
+export const CARDS_POLICY_SECTION_ORDER = GUIDANCE_SECTION_ORDER;
+
+/** Stable section name of the constant card-pool rules. */
+export const CARDS_POLICY_SECTION_NAME = 'subagent-director:cards-policy';
+
+/** Prompt order of the card-pool status rows. */
+export const CARD_INDEX_SECTION_ORDER = 118;
 
 /** Stable, unique section name (configuration changes only affect new assemblies). */
 export const GUIDANCE_SECTION_NAME = 'subagent-director:cards';
@@ -36,6 +48,29 @@ export const GUIDANCE_CARD_TEXT_LIMIT = 720;
 
 /** Hard cap on the whole rendered section, headers and warnings included. */
 export const GUIDANCE_MAX_CHARS = 12000;
+
+/** Hard cap on the compact routing index rendered for card-aware audiences. */
+export const COMPACT_CARDS_MAX_CHARS = 2600;
+
+/** Hard cap on the full routing index rendered for audiences without card tools. */
+export const FULL_CARDS_MAX_CHARS = 6000;
+
+/** Compact per-field caps; the detail tool carries the full text. */
+export const COMPACT_USE_LIMIT = 160;
+export const COMPACT_AVOID_LIMIT = 96;
+
+/** Full per-field caps; the audience cannot call the card detail tool. */
+export const FULL_USE_LIMIT = 480;
+export const FULL_AVOID_LIMIT = 480;
+
+/** Detail level of the card pool index. */
+export type CardPoolDetail = 'compact' | 'full';
+
+/** Whether ordinary delegating children also receive the card pool. */
+export type CardPoolAudience = 'main-and-director' | 'all-delegators';
+
+/** Prompt layering switch: audience-scoped sections or the pre-0.11 pool. */
+export type PromptLayering = 'layered' | 'legacy';
 
 /** Model-facing detail tool named by the truncated-guidance note. */
 export const GUIDANCE_GET_TOOL = 'subagent_card_get';
@@ -238,9 +273,257 @@ export function renderRolesGuidance(
   return text;
 }
 
+function codeUnitCompare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** Whether the card pool index shows the full routing text or the compact index. */
+export interface CardIndexOptions {
+  director?: boolean;
+  detail?: CardPoolDetail;
+  now?: number | Date;
+}
+
+/** One card row of the layered index; rules live in the policy section. */
+function indexCardLines(entry: RankedCard, detail: CardPoolDetail, useLimit: number, avoidLimit: number): string[] {
+  const card = entry.card;
+  const tags = (card.tags ?? []).filter((tag) => tag.length > 0);
+  const meta = [
+    modelLabel(card),
+    card.source === 'builtin' ? 'built-in' : '',
+    tags.length > 0 ? 'tags: ' + tags.join(', ') : '',
+  ].filter((part) => part.length > 0);
+  const suffix = meta.length > 0 ? ' (' + meta.join('; ') + ')' : '';
+  const lines = ['- ' + card.name + ' [' + card.id + ']' + suffix + ':'];
+  const use = clip(card.delegationGuidance, useLimit);
+  if (use.text.length > 0) {
+    lines.push('    Use when: ' + use.text + (use.truncated ? truncationNote(card.id, detail === 'compact') : ''));
+  }
+  const avoidText = (card.avoidGuidance ?? '').trim();
+  if (avoidLimit > 0 && avoidText.length > 0) {
+    const avoid = clip(avoidText, avoidLimit);
+    lines.push('    Do not use when: ' + avoid.text + (avoid.truncated ? truncationNote(card.id, detail === 'compact') : ''));
+  }
+  return lines;
+}
+
+/** One legacy role row; the delegation syntax stays in the policy section. */
+function legacyIndexLines(role: RoleTemplate, id: string): string[] {
+  const bound =
+    role.provider !== undefined && role.provider !== ''
+      ? role.model !== undefined && role.model !== ''
+        ? ' (model: ' + role.provider + '/' + role.model + ')'
+        : ' (provider: ' + role.provider + ')'
+      : '';
+  const description = clip(role.description ?? '', GUIDANCE_CARD_TEXT_LIMIT);
+  return [
+    '- ' + (role.displayName || id) + bound + ':',
+    '    Use when: ' + description.text + (description.truncated ? ' … [truncated]' : ''),
+  ];
+}
+
 /**
- * Register the card guidance section, or no-op when the systemPrompt service is
- * absent. Evaluates cards and legacy roles from the live snapshot per assembly.
+ * Constant card-pool rules for the layered index. The Director variant points
+ * at the card detail tool; the plain variant describes explicit-id routing only,
+ * so a session without card tools is never told to call one.
+ */
+export function renderCardsPolicy(director: boolean, toolName: string): string {
+  const lines = director
+    ? [
+        'Character cards — every subagent must be started through one of these cards; this list is the routing index and subagent_card_get returns a card\'s full guidance and child prompt.',
+        '- Delegate with: ' + toolName + '({ role: "<card id>", prompt: "..." }) — reference cards by their bracketed id, never by display name; map a display name to that id.',
+      ]
+    : [
+        'Subagent Director character cards — delegate one of these role-bound subagents when the task matches its delegation guidance. A card may bind a model route and carry a fixed role prompt for the child.',
+        '- Delegate with: ' + toolName + '({ role: "<card id>", prompt: "..." }) — reference cards by their bracketed id, never by display name; map a display name to that id.',
+      ];
+  return lines.join('\n');
+}
+
+/**
+ * Pure status projection of the card library. The rows are ordered by card id
+ * so ranking changes only alter membership, never row order or prefix text.
+ * Closed-pool cards contribute a count; only the detail tool can retrieve them.
+ * The section is capped by detail level: compact for card-aware audiences, full
+ * for audiences that cannot call the card detail tool.
+ *
+ * @param settings - settings carrying legacy role templates and warnings.
+ * @param cards - live card source, when the Host mounted the card service.
+ * @param options - director inclusion, detail level, and scoring instant.
+ */
+export function renderCardIndex(
+  settings: SubagentDirectorSettings,
+  cards?: GuidanceCardSource,
+  options: CardIndexOptions = {},
+): string {
+  const director = options.director === true;
+  const detail = options.detail ?? 'full';
+  const maxChars = detail === 'compact' ? COMPACT_CARDS_MAX_CHARS : FULL_CARDS_MAX_CHARS;
+  const now = options.now ?? Date.now();
+  const enabledCards = (cards?.list({ includeBuiltIn: director }) ?? []).filter((card) => isCardEnabled(card));
+  const cardIds = new Set(enabledCards.map((card) => card.id));
+  const legacy: Array<[string, RoleTemplate]> = director
+    ? []
+    : Object.entries(settings.roles ?? {}).filter(
+        (entry): entry is [string, RoleTemplate] => entry[1] !== undefined && !cardIds.has(entry[0]),
+      );
+  const ranked =
+    cards === undefined
+      ? []
+      : cards.rankedCards !== undefined
+        ? cards.rankedCards({ includeBuiltIn: director, now })
+        : rankCards(enabledCards, { now });
+  const enabledRanked = ranked.filter((entry) => isCardEnabled(entry.card));
+  if (enabledCards.length === 0 && legacy.length === 0) return '';
+
+  const visible = enabledRanked.filter((entry) => entry.state !== 'closed');
+  const selected = visible.slice(0, GUIDANCE_MAX_CARDS);
+  const directorEntry = visible.find((entry) => entry.card.id === DIRECTOR_CARD_ID);
+  if (directorEntry !== undefined && selected.length > 0 && !selected.includes(directorEntry)) {
+    selected[selected.length - 1] = directorEntry;
+  }
+  const ordered = [...selected].sort((a, b) => codeUnitCompare(a.card.id, b.card.id));
+  const legacyEntries = [...legacy].sort((a, b) => codeUnitCompare(a[0], b[0]));
+  const closedCount = enabledRanked.filter((entry) => entry.state === 'closed').length;
+  const total = enabledRanked.length;
+  const warning = danglingDefaultRoleWarning(settings);
+  const limits =
+    detail === 'compact'
+      ? { use: COMPACT_USE_LIMIT, avoid: COMPACT_AVOID_LIMIT }
+      : { use: FULL_USE_LIMIT, avoid: FULL_AVOID_LIMIT };
+
+  const build = (
+    keptCards: readonly RankedCard[],
+    keptLegacy: readonly [string, RoleTemplate][],
+    useLimit: number,
+    avoidLimit: number,
+  ): string => {
+    const lines: string[] = [];
+    if (total > 0) {
+      lines.push(
+        'Card library: ' + String(total) + ' card(s) total, ' + String(keptCards.length) +
+          ' listed here, ' + String(closedCount) + ' in the closed pool.',
+      );
+    }
+    for (const entry of keptCards) lines.push(...indexCardLines(entry, detail, useLimit, avoidLimit));
+    const omittedCards = visible.length - keptCards.length;
+    if (omittedCards > 0) {
+      lines.push(
+        '- ' + String(omittedCards) + ' more active card(s) not listed here' +
+          (director ? '; use subagent_card_search to find them.' : '.'),
+      );
+    }
+    if (legacyEntries.length > 0) {
+      lines.push('', 'Legacy role templates (still usable; migrate them to character cards in the plugin page):');
+    }
+    for (const [id, role] of keptLegacy) lines.push(...legacyIndexLines(role, id));
+    const omittedLegacy = legacyEntries.length - keptLegacy.length;
+    if (omittedLegacy > 0) {
+      lines.push('- ' + String(omittedLegacy) + ' legacy role template(s) omitted for the prompt budget.');
+    }
+    if (director && visible.length === 1 && visible[0]?.card.source === 'builtin') {
+      lines.push('', 'Only the built-in Director card exists so far. Search the library before creating a specialist card with subagent_card_create.');
+    }
+    if (warning !== undefined) lines.push('', warning);
+    return lines.join('\n');
+  };
+
+  let keptCards = ordered;
+  let keptLegacy = legacyEntries;
+  let useLimit = limits.use;
+  let avoidLimit = limits.avoid;
+  let text = build(keptCards, keptLegacy, useLimit, avoidLimit);
+  if (text.length > maxChars) {
+    avoidLimit = 0;
+    text = build(keptCards, keptLegacy, useLimit, avoidLimit);
+  }
+  if (text.length > maxChars) {
+    useLimit = Math.min(useLimit, detail === 'compact' ? 96 : 240);
+    text = build(keptCards, keptLegacy, useLimit, avoidLimit);
+  }
+  while (text.length > maxChars && keptCards.length > 0) {
+    const lowest = Math.min(...keptCards.map((entry) => entry.score));
+    const victim = keptCards
+      .filter((entry) => entry.score === lowest)
+      .reduce((left, right) => (codeUnitCompare(left.card.id, right.card.id) >= 0 ? left : right));
+    keptCards = keptCards.filter((entry) => entry !== victim);
+    text = build(keptCards, keptLegacy, useLimit, avoidLimit);
+  }
+  while (text.length > maxChars && keptLegacy.length > 0) {
+    keptLegacy = keptLegacy.slice(0, keptLegacy.length - 1);
+    text = build(keptCards, keptLegacy, useLimit, avoidLimit);
+  }
+  if (text.length > maxChars) text = text.slice(0, maxChars);
+  return text;
+}
+
+/** Assembly fields the card sections read; the Host adds agent and session. */
+interface GuidanceAssemblyContext {
+  agent?: Agent;
+  session?: Session;
+}
+
+/** Minimal systemPrompt section registry used here. */
+interface SectionRegistryLike {
+  section(section: {
+    name: string;
+    order: number;
+    text: (context: GuidanceAssemblyContext | undefined) => string;
+    interpolate?: boolean;
+  }): () => void;
+}
+
+/** Layered-mode switches, audit sink, and test seams. */
+export interface GuidanceApplyOptions {
+  layering?: PromptLayering;
+  audience?: CardPoolAudience;
+  detail?: CardPoolDetail;
+  audit?: (message: string) => void;
+  probeTools?: (agent?: Agent) => readonly string[] | undefined;
+}
+
+/** Rendered face of the card pool for one audience. */
+export interface CardPoolPlan {
+  show: boolean;
+  director: boolean;
+  detail: CardPoolDetail;
+}
+
+/**
+ * Decide whether one assembly carries the card pool and in which detail.
+ * Director audiences keep the compact index; ordinary children get no pool
+ * unless the deployment opts in; other sessions need a card consumption surface.
+ */
+export function resolveCardPoolPlan(
+  facts: AudienceFacts,
+  audience: CardPoolAudience,
+  detail: CardPoolDetail,
+): CardPoolPlan {
+  if (facts.isDirector) return { show: true, director: true, detail };
+  if (facts.audience === 'subagent') {
+    if (audience === 'all-delegators') return { show: true, director: false, detail: 'full' };
+    return { show: false, director: false, detail: 'full' };
+  }
+  return { show: facts.hasCardConsumer, director: false, detail: 'full' };
+}
+
+/** Whether a card pool section has anything to route. */
+function hasCardPoolEntries(
+  settings: SubagentDirectorSettings,
+  cards: GuidanceCardSource | undefined,
+  director: boolean,
+): boolean {
+  const hasCard = (cards?.list({ includeBuiltIn: director }) ?? []).some((card) => isCardEnabled(card));
+  if (hasCard) return true;
+  if (director) return false;
+  return Object.values(settings.roles ?? {}).some((role) => role !== undefined);
+}
+
+
+/**
+ * Register the card guidance sections, or no-op when the systemPrompt service is
+ * absent. Layered mode registers a constant policy section plus a status index;
+ * legacy mode keeps the single unlayered section for rollback.
  */
 export function applyGuidance(
   ctx: Context,
@@ -248,48 +531,73 @@ export function applyGuidance(
   toolName: string,
   cards?: GuidanceCardSource,
   isDirector?: (agent?: Agent) => boolean,
+  options: GuidanceApplyOptions = {},
 ): (() => void) | undefined {
-  const register = (systemPrompt: {
-    section(section: {
-      name: string;
-      order: number;
-      text: (context: { agent?: Agent } | undefined) => string;
-      interpolate?: boolean;
-    }): () => void;
-  }) =>
-    systemPrompt.section({
-      name: GUIDANCE_SECTION_NAME,
-      order: GUIDANCE_SECTION_ORDER,
-      // Card guidance is literal model-facing prose, not a prompt template.
-      interpolate: false,
-      text: (context) =>
-        renderRolesGuidance(getSettings(context?.agent), toolName, cards, {
-          director: isDirector?.(context?.agent) === true,
-        }),
+  const layering = options.layering ?? 'layered';
+  const audience = options.audience ?? 'main-and-director';
+  const detail = options.detail ?? 'compact';
+  const audit = options.audit;
+  const factsOf = (context: GuidanceAssemblyContext | undefined): AudienceFacts =>
+    readAudienceFacts(context, {
+      ...(isDirector === undefined ? {} : { isDirector }),
+      delegationTool: toolName,
+      ...(options.probeTools === undefined ? {} : { probeTools: options.probeTools }),
     });
 
-  const systemPrompt = ctx.get('systemPrompt') as
-    | {
-        section(section: {
-          name: string;
-          order: number;
-          text: (context: { agent?: Agent } | undefined) => string;
-          interpolate?: boolean;
-        }): () => void;
-      }
-    | undefined;
+  const register = (systemPrompt: SectionRegistryLike): (() => void) => {
+    if (layering === 'legacy') {
+      return systemPrompt.section({
+        name: GUIDANCE_SECTION_NAME,
+        order: GUIDANCE_SECTION_ORDER,
+        // Card guidance is literal model-facing prose, not a prompt template.
+        interpolate: false,
+        text: (context) =>
+          renderRolesGuidance(getSettings(context?.agent), toolName, cards, {
+            director: isDirector?.(context?.agent) === true,
+          }),
+      });
+    }
+    const policy = systemPrompt.section({
+      name: CARDS_POLICY_SECTION_NAME,
+      order: CARDS_POLICY_SECTION_ORDER,
+      interpolate: false,
+      text: (context) => {
+        const plan = resolveCardPoolPlan(factsOf(context), audience, detail);
+        if (!plan.show) return '';
+        // Rules about a pool that has no entries would teach a dead tool.
+        if (!hasCardPoolEntries(getSettings(context?.agent), cards, plan.director)) return '';
+        return renderCardsPolicy(plan.director, toolName);
+      },
+    });
+    const index = systemPrompt.section({
+      name: GUIDANCE_SECTION_NAME,
+      order: CARD_INDEX_SECTION_ORDER,
+      interpolate: false,
+      text: (context) => {
+        const facts = factsOf(context);
+        const plan = resolveCardPoolPlan(facts, audience, detail);
+        if (!plan.show) {
+          if (audit !== undefined && facts.hasCardManagementTool && !facts.isDirector) {
+            audit('card management tools are visible to a non-Director audience; the card pool stays hidden');
+          }
+          return '';
+        }
+        return renderCardIndex(getSettings(context?.agent), cards, {
+          director: plan.director,
+          detail: plan.detail,
+        });
+      },
+    });
+    return () => {
+      policy();
+      index();
+    };
+  };
+
+  const systemPrompt = ctx.get('systemPrompt') as SectionRegistryLike | undefined;
   if (systemPrompt !== undefined) return register(systemPrompt);
   ctx.inject(['systemPrompt'], (child) => {
-    const late = child.get('systemPrompt') as
-      | {
-          section(section: {
-            name: string;
-            order: number;
-            text: (context: { agent?: Agent } | undefined) => string;
-            interpolate?: boolean;
-          }): () => void;
-        }
-      | undefined;
+    const late = child.get('systemPrompt') as SectionRegistryLike | undefined;
     if (late !== undefined) register(late);
   });
   return undefined;

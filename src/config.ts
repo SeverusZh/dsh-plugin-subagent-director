@@ -79,6 +79,28 @@ export interface DirectorConfig {
 
   /** Enable Agent Teams by default for new Director root sessions (default true). */
   directorTeamDefault?: boolean;
+
+  /**
+   * Prompt section layering (default 'layered'). 'layered' scopes the card pool
+   * to audiences that can consume it, splits the pool rules from its status
+   * rows, and keeps one child's card fact for the whole child session.
+   * 'legacy' restores the unlayered pool and the foreground release behaviour.
+   */
+  promptLayering?: 'layered' | 'legacy';
+
+  /**
+   * Who may see the card pool index (default 'main-and-director'). Ordinary
+   * children get no pool because their role prompt is self-contained and the
+   * parent owns routing. 'all-delegators' opts every delegating session in.
+   */
+  cardPoolAudience?: 'main-and-director' | 'all-delegators';
+
+  /**
+   * Detail level of the card pool index (default 'compact'). Compact keeps a
+   * routing index for audiences with the card detail tool; full keeps the
+   * longer routing text for audiences without card management tools.
+   */
+  cardPoolDetail?: 'compact' | 'full';
 }
 
 /** The composition-layer field map (restart-managed; not part of the settings form). */
@@ -92,6 +114,9 @@ const CompositionFields = {
   directorProvider: z.string().default('spawn'),
   directorWorkerPreset: z.string().default('standard'),
   directorTeamDefault: z.boolean().default(true),
+  promptLayering: z.union(['layered', 'legacy']).default('layered'),
+  cardPoolAudience: z.union(['main-and-director', 'all-delegators']).default('main-and-director'),
+  cardPoolDetail: z.union(['compact', 'full']).default('compact'),
 };
 
 /**
