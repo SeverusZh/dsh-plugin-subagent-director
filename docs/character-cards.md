@@ -94,7 +94,11 @@ Director Mode 内置一张 id 为 `director` 的角色卡：
   模型回退链；
 - 有固定提示词时，委派工具在启动子代理前预留子会话 id，并写入提示词绑定；系统提示词
   段 `subagent-director:character-card` 仅对该子会话渲染卡片快照；
-- 前台委派在结束后释放绑定；可持续子代理保留绑定，供后续 `send_message` 继续使用；
+- 分层模式（默认）把卡片快照另写入子会话日志的 `plugin:subagent-director/card-prompt`
+  记录；卡片段按“会话回执 → 存储绑定 → 最近非空已提交文本”解析，续轮、压缩重建与冷恢复
+  保持同一文本；
+- 前台委派在首轮结束后不再释放绑定，只有 `startActivation` 失败时释放；可持续子代理同样保留；
+- 配置 `promptLayering: legacy` 恢复旧行为：前台结束释放绑定，且不写会话回执；
 - 编辑卡片不会改写已运行子代理的提示词快照；
 - 主代理修改卡片走 `subagent_card_update`：补丁语义，省略字段保持不变，可选文本传空串清空，
   `tags` 传空数组清空；身份、`enabled`、`neverClose`、模型路由与 `mainAgentEditable` 不可由模型改写；
@@ -183,10 +187,17 @@ Director Mode 额外注册四个卡片工具，只有导演主代理可见，且
 
 ## 提示词预算
 
-主代理提示词不再整库塞入，规则如下：
+卡池按“卡片消费面”而不是“是否子代理”注入，规则段与状态段分离：
 
-- 只渲染权重最高的 12 张活跃卡片，内置导演卡始终在列；
-- 关闭池卡片默认不出现在提示词里；
-- 单张卡片的推荐与不推荐指引各截断到 720 字，截断处标注可调用 `subagent_card_get` 读取全文；
-- 段落总字符上限 12000，超出时按权重舍弃靠后的卡片并明确告知省略数量与检索方式；
-- 头部给出库总数、本次列出数量、关闭池数量，并说明 `subagent_card_search` 与 `subagent_card_get` 的用法。
+- `subagent-director:cards-policy` 是常量规则段：委派语法只写一次，Director 变体额外指向
+  `subagent_card_get`；
+- `subagent-director:cards` 是状态索引段：只含卡片行与计数，行按卡片 id 升序，排名只决定
+  入选集合，不再导致整段重排；
+- Director 根与 Director 子代理使用 compact 索引：每卡推荐 160 字、不推荐 96 字，段上限
+  2600 字符；非 Director 根使用 full 索引：每卡 480/480，段上限 6000 字符；
+- 普通子代理默认不注入卡池；配置 `cardPoolAudience: all-delegators` 可显式放开；
+- 无卡片消费面（工具目录不可读，或既无 `subagent_card_*` 也无 `subagent_role`）的会话
+  不渲染卡池；工具目录不可读时降级并告警；
+- 只渲染权重最高的 12 张活跃卡片，内置导演卡在 Director 受众中始终在列；关闭池卡片只计数；
+- 裁剪顺序固定：先去掉不推荐指引，再缩推荐指引，最后按 rank 从低到高、同 rank 按 id 倒序移除；
+- 配置 `promptLayering: legacy` 回到旧的全量卡池、720 字字段与 12000 字符段上限。
