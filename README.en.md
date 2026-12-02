@@ -17,7 +17,7 @@
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **Latest release 0.11.0**: [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **Pending release 0.11.0** (npm registry still serves 0.10.0; links become valid after publish): [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -120,7 +120,9 @@ Under the default `layered` mode the pool follows the card consumption surface, 
 subagent flag: Director roots and Director children get the compact index (fields 160/96,
 section cap 2600 characters), ordinary children get no pool, and a non-Director root gets the
 full index (fields 480/480, cap 6000) only when `subagent_role` or a `subagent_card_*` tool is
-visible; an unreadable tool catalog counts as no surface and is reported. The constant rules
+visible. When the tool catalog is unreadable, Director roots and Director children keep the
+compact index without a warning, while non-Director roots and ordinary children treat it as no
+surface and report it. The constant rules
 live in `subagent-director:cards-policy`, the status rows keep the old
 `subagent-director:cards` name, and rows are ordered by card id so ranking changes never
 reorder the prefix. Set `promptLayering: legacy` to restore the old full pool and

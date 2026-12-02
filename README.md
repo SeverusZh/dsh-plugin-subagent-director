@@ -17,7 +17,7 @@
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **最新发布 0.11.0**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **待发布 0.11.0**（npm registry 仍为 0.10.0，发布后生效）：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -126,7 +126,8 @@ subagent_role({ role: "translator", prompt: "把 README.md 翻译成英文" })
 提示词分层在 `layered`（默认）下按“卡片消费面”而非“是否子代理”注入：Director 根与
 Director 子代理得到 compact 索引（字段 160/96，段上限 2600 字符），普通子代理默认零卡池，
 非 Director 根只有在工具目录可见 `subagent_role` 或 `subagent_card_*` 时才得到 full 索引
-（字段 480/480，段上限 6000 字符）；工具目录不可读时按无消费面处理并告警。规则段
+（字段 480/480，段上限 6000 字符）；工具目录不可读时，Director 根与 Director 子代理仍保留
+compact 索引且不告警，非 Director 根与普通子代理按无消费面处理并告警。规则段
 `subagent-director:cards-policy` 与状态索引段 `subagent-director:cards` 分离，索引按
 卡片 id 升序，排名变化不再导致整段重排。配置 `promptLayering: legacy` 可恢复旧的全量
 卡池与前台结束释放绑定的行为，重启生效。

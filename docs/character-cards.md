@@ -196,8 +196,9 @@ Director Mode 额外注册四个卡片工具，只有导演主代理可见，且
 - Director 根与 Director 子代理使用 compact 索引：每卡推荐 160 字、不推荐 96 字，段上限
   2600 字符；非 Director 根使用 full 索引：每卡 480/480，段上限 6000 字符；
 - 普通子代理默认不注入卡池；配置 `cardPoolAudience: all-delegators` 可显式放开；
-- 无卡片消费面（工具目录不可读，或既无 `subagent_card_*` 也无 `subagent_role`）的会话
-  不渲染卡池；工具目录不可读时降级并告警；
+- 无卡片消费面（既无 `subagent_card_*` 也无 `subagent_role`）的会话不渲染卡池；
+- 工具目录不可读时按受众区分：Director 根与 Director 子代理仍保留 compact 索引且不告警；
+  非 Director 根与普通子代理按无消费面处理并告警；
 - 只渲染权重最高的 12 张活跃卡片，内置导演卡在 Director 受众中始终在列；关闭池卡片只计数；
 - 裁剪顺序固定：先去掉不推荐指引，再缩推荐指引，最后按 rank 从低到高、同 rank 按 id 倒序移除；
 - 配置 `promptLayering: legacy` 回到旧的全量卡池、720 字字段与 12000 字符段上限。

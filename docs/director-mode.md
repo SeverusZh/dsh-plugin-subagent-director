@@ -31,7 +31,9 @@ Director Mode 是 0.8.5 引入的 Agent Preset。它不是命令，也不是工�
 - 卡池按受众注入：Director 根与 Director 子代理读取 compact 索引（≤2600 字符），普通子代理
   默认零卡池，非 Director 根在可见卡片消费面时读取 full 索引（≤6000 字符）；常量规则段
   `subagent-director:cards-policy` 与状态索引段 `subagent-director:cards` 分离，索引按卡片
-  id 升序；工具目录不可读时不注入卡池并告警。
+  id 升序。
+- 工具目录不可读时按受众区分：Director 根与 Director 子代理是预设确定的受众，仍保留 compact
+  索引且不告警；非 Director 根与普通子代理按无卡片消费面处理，不渲染卡池段并告警。
 
 ## 委派与等待
 

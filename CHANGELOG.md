@@ -4,12 +4,15 @@
 
 ## 0.11.0 - 2026-12-02
 
+状态：待发布。npm registry 仍为 0.10.0，未创建 Git tag；发布后本节描述才对外可用。
+
 ### 新增
 
 - **提示词分层注入** — 卡池段按受众与可见工具面注入：Director 根与 Director 子代理读取
   compact 索引（字段 160/96、段上限 2600 字符），普通子代理默认零卡池，非 Director 根仅在
   可见 `subagent_role` 或 `subagent_card_*` 时读取 full 索引（字段 480/480、段上限 6000 字符）；
-  工具目录不可读时按无消费面处理并告警。新增 `promptLayering`、`cardPoolAudience`、
+  工具目录不可读时 Director 受众仍保留 compact 索引且不告警，非 Director 根与普通子代理按
+  无消费面处理并告警。新增 `promptLayering`、`cardPoolAudience`、
   `cardPoolDetail` 三个组合层开关，默认 layered / main-and-director / compact。
 - **角色事实常驻** — 委派时把卡片快照写入子会话日志 `plugin:subagent-director/card-prompt`，
   卡片段按“会话回执 → 存储绑定 → 最近非空已提交文本”解析；前台委派首轮结束后不再释放绑定，
