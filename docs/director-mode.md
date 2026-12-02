@@ -28,6 +28,12 @@ Director Mode 是 0.8.5 引入的 Agent Preset。它不是命令，也不是工�
 - 普通卡片未绑定 `agentPreset` 时，子代理默认运行在 `standard` 工作预设；内置 `director` 卡显式绑定 `director` 预设；
 - 内置卡 `director` 只在 Director 会话的 guidance 与 role 解析中可见，不进入设置
   面板、导出或同 id 覆盖。
+- 卡池按受众注入：Director 根与 Director 子代理读取 compact 索引（≤2600 字符），普通子代理
+  默认零卡池，非 Director 根在可见卡片消费面时读取 full 索引（≤6000 字符）；常量规则段
+  `subagent-director:cards-policy` 与状态索引段 `subagent-director:cards` 分离，索引按卡片
+  id 升序。
+- 工具目录不可读时按受众区分：Director 根与 Director 子代理是预设确定的受众，仍保留 compact
+  索引且不告警；非 Director 根与普通子代理按无卡片消费面处理，不渲染卡池段并告警。
 
 ## 委派与等待
 
@@ -77,7 +83,13 @@ Director Mode 是 0.8.5 引入的 Agent Preset。它不是命令，也不是工�
     directorProvider: spawn       # 需支持独立 Agent Preset；fork 不可用
     directorWorkerPreset: standard
     directorTeamDefault: true
+    promptLayering: layered       # layered（默认）或 legacy（回退旧卡池与前台释放）
+    cardPoolAudience: main-and-director # 或 all-delegators
+    cardPoolDetail: compact       # Director 受众索引详细度；或 full
 ```
+
+`promptLayering: legacy` 恢复旧的全量卡池与前台结束释放绑定的行为；三个字段均为组合层
+配置，重启生效。
 
 ## 兼容
 

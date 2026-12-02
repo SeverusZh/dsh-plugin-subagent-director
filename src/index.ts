@@ -31,6 +31,12 @@ import { forgetResident, clearResidentHandles } from './resident-handles.js';
 import { applyCardPromptSection } from './card-prompt.js';
 import { CARD_SERVICE_NAME, CardService } from './card-store.js';
 import { applyGuidance } from './guidance.js';
+import {
+  CARD_RECEIPT_VERSION,
+  registerCardReceiptProjection,
+  renderCardReceipt,
+  writeCardReceipt,
+} from './card-receipt.js';
 import { DIRECTOR_PRESET_ID, isDirectorAgent } from './director.js';
 import { registerDirectorPreset } from './director-preset.js';
 import { applyDirectorPolicy, restrictDirectorWorkTools } from './director-policy.js';
@@ -66,13 +72,51 @@ export {
 export {
   applyGuidance,
   renderRolesGuidance,
+  renderCardIndex,
+  renderCardsPolicy,
+  resolveCardPoolPlan,
+  CARDS_POLICY_SECTION_NAME,
+  CARDS_POLICY_SECTION_ORDER,
+  CARD_INDEX_SECTION_ORDER,
+  COMPACT_AVOID_LIMIT,
+  COMPACT_CARDS_MAX_CHARS,
+  COMPACT_USE_LIMIT,
+  FULL_AVOID_LIMIT,
+  FULL_CARDS_MAX_CHARS,
+  FULL_USE_LIMIT,
   GUIDANCE_CARD_TEXT_LIMIT,
   GUIDANCE_GET_TOOL,
   GUIDANCE_MAX_CARDS,
   GUIDANCE_MAX_CHARS,
   GUIDANCE_SECTION_ORDER,
   GUIDANCE_SECTION_NAME,
+  type CardIndexOptions,
+  type CardPoolAudience,
+  type CardPoolDetail,
+  type CardPoolPlan,
+  type GuidanceApplyOptions,
+  type PromptLayering,
 } from './guidance.js';
+export {
+  CARD_TOOL_PREFIX,
+  PROGRAM_ENTRY_TOOL,
+  readAudienceFacts,
+  type AudienceFacts,
+  type AudienceOptions,
+  type SessionAudience,
+} from './prompt-audience.js';
+export {
+  CARD_RECEIPT_PROJECTION_KEY,
+  CARD_RECEIPT_RECORD_TYPE,
+  CARD_RECEIPT_VERSION,
+  CardReceiptSchema,
+  registerCardReceiptProjection,
+  renderCardReceipt,
+  writeCardReceipt,
+  type CardReceipt,
+  type CardReceiptReader,
+  type CardReceiptWriteResult,
+} from './card-receipt.js';
 export { DIRECTOR_CARD_ID, DIRECTOR_PRESET_ID, isDirectorAgent } from './director.js';
 export { BUILTIN_DIRECTOR_CARD } from './director-card.js';
 export {
@@ -216,6 +260,11 @@ export {
   applyCardPromptSection,
   CARD_PROMPT_SECTION_NAME,
   CARD_PROMPT_SECTION_ORDER,
+  lastCommittedCardText,
+  type CardPromptInput,
+  type CardPromptMessageLike,
+  type CardPromptResolution,
+  type CardPromptSessionLike,
 } from './card-prompt.js';
 
 export const name = 'subagent-director';
@@ -226,6 +275,10 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   const backgroundMode = config.backgroundMode ?? 'one-shot';
   const toolName = config.toolName ?? 'subagent_role';
   const providerName = config.subagentProvider ?? 'spawn';
+  const promptLayering = config.promptLayering ?? 'layered';
+  const layered = promptLayering === 'layered';
+  const cardPoolAudience = config.cardPoolAudience ?? 'main-and-director';
+  const cardPoolDetail = config.cardPoolDetail ?? 'compact';
 
   // NOTE: the /subagent-director settings bridge route is installed by the
   // separate `subagent-director-bridge` plugin entry (src/bridge-entry.ts),
@@ -275,7 +328,54 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   }
   // The active child prompt is keyed by the child session id reserved before
   // startActivation, so it applies to exactly that child and survives edits.
-  applyCardPromptSection(ctx, (sessionId) => cards.bindingText(sessionId));
+  const cardReceipts = registerCardReceiptProjection(ctx, (message) => ctx.logger.warn('[' + name + '] ' + message));
+  applyCardPromptSection(ctx, {
+    boundText: (sessionId) => cards.bindingText(sessionId),
+    ...(layered
+      ? {
+          receiptText: (session: { id: string }) => {
+            const receipt = cardReceipts.receiptOf(session as never);
+            return receipt === undefined ? '' : renderCardReceipt(receipt);
+          },
+        }
+      : {}),
+    committedFallback: layered,
+  });
+  if (layered) {
+    // The child's own log carries the card fact, so a disposed, pruned, or
+    // restarted binding still resolves the same prompt text.
+    ctx.on('agent/created', ({ agent }) => {
+      try {
+        const session = agent.session;
+        const binding = cards.binding(String(session.id));
+        if (binding === undefined) return;
+        const existing = cardReceipts.receiptOf(session);
+        if (existing !== undefined && existing.cardId === binding.cardId && existing.boundAt === binding.createdAt) {
+          return;
+        }
+        const written = writeCardReceipt(session, {
+          version: CARD_RECEIPT_VERSION,
+          cardId: binding.cardId,
+          cardName: binding.cardName,
+          ...(binding.systemPrompt !== undefined ? { systemPrompt: binding.systemPrompt } : {}),
+          ...(binding.persona !== undefined ? { persona: binding.persona } : {}),
+          ...(binding.parentSessionId !== undefined ? { parentSessionId: binding.parentSessionId } : {}),
+          boundAt: binding.createdAt,
+        });
+        if (!written.ok) {
+          ctx.logger.warn(
+            '[' + name + '] could not record the card receipt for session ' +
+              String(session.id) + ': ' + (written.reason ?? 'unknown reason'),
+          );
+        }
+      } catch (error) {
+        ctx.logger.warn(
+          '[' + name + '] could not record the card receipt: ' +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    });
+  }
   const getSettings = (agent?: Agent) => {
     const director = isDirectorAgent(ctx, agent);
     return cards.settingsWithCards(getRawSettings(), {
@@ -285,7 +385,19 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   };
 
   // ---- role guidance ----------------------------------------------------
-  applyGuidance(ctx, getSettings, toolName, cards, (agent) => isDirectorAgent(ctx, agent));
+  // A tool/audience mismatch is a composition defect; warn once per signature.
+  const auditedAudience = new Set<string>();
+  const warnAudienceOnce = (message: string): void => {
+    if (auditedAudience.has(message)) return;
+    auditedAudience.add(message);
+    ctx.logger.warn('[' + name + '] ' + message);
+  };
+  applyGuidance(ctx, getSettings, toolName, cards, (agent) => isDirectorAgent(ctx, agent), {
+    layering: promptLayering,
+    audience: cardPoolAudience,
+    detail: cardPoolDetail,
+    audit: warnAudienceOnce,
+  });
 
   // ---- Director Mode ----------------------------------------------------
   // The preset composition selects the persona and tool surface; these host
@@ -332,13 +444,20 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   // Registers at mount time like the control tools. It releases only the
   // activation receipts this plugin retains for its own continuable children;
   // a target started elsewhere or before a host restart is rejected.
-  ctx.effect(() => ctx.tools.register(createCloseSubagentTool({ ctx, cards })), 'subagent-director: close_subagent tool');
+  ctx.effect(
+    () => ctx.tools.register(createCloseSubagentTool({ ctx, cards, retainBinding: layered })),
+    'subagent-director: close_subagent tool',
+  );
 
   // A disposed child may have been released by its parent/teardown instead of
-  // close_subagent; drop the stale receipt so the registry does not retain it.
+  // close_subagent; always drop the stale resident receipt. Layered mode keeps
+  // the card fact itself for the child session lifetime; only the legacy path
+  // still drops an ephemeral binding here.
   ctx.on('agent/disposed', ({ agent }) => {
     forgetResident(String(agent.id));
-    void cards.endBinding(String(agent.id), { onlyEphemeral: true }).catch(() => {});
+    // Layered mode keeps the child's card fact for the session lifetime; only
+    // the legacy path still drops an ephemeral binding on disposal.
+    if (!layered) void cards.endBinding(String(agent.id), { onlyEphemeral: true }).catch(() => {});
   });
   ctx.effect(() => () => clearResidentHandles(), 'subagent-director: resident receipts');
 

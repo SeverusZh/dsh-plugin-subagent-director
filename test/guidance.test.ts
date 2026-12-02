@@ -226,3 +226,222 @@ describe('guidance prompt budget', () => {
     expect(text).toContain('A closed-pool card returns to active after one successful delegation to its id.');
   });
 });
+
+import {
+  COMPACT_CARDS_MAX_CHARS,
+  FULL_CARDS_MAX_CHARS,
+  renderCardIndex,
+  renderCardsPolicy,
+  resolveCardPoolPlan,
+} from '../src/guidance.js';
+import type { AudienceFacts } from '../src/prompt-audience.js';
+
+function audienceFacts(overrides: Partial<AudienceFacts> = {}): AudienceFacts {
+  return {
+    isDirector: false,
+    audience: 'root',
+    hasCardConsumer: true,
+    hasCardManagementTool: false,
+    hasDelegationTool: true,
+    catalogReadable: true,
+    ...overrides,
+  };
+}
+
+describe('layered card pool', () => {
+  it('separates the constant rules from the status rows', () => {
+    const index = renderCardIndex({}, sourceOf([recentCard('a')]), { now: GUIDANCE_NOW, detail: 'compact' });
+    const policy = renderCardsPolicy(false, 'subagent_role');
+    expect(index).toContain('[a]');
+    expect(index).not.toContain('Delegate with:');
+    expect(index).not.toContain('subagent_card_search');
+    expect(policy).toContain('Delegate with: subagent_role({ role: "<card id>", prompt: "..." })');
+    expect(policy).toContain('bracketed id');
+  });
+
+  it('orders rows by card id so ranking changes never reorder the prefix', () => {
+    const cards = [recentCard('zeta'), recentCard('alpha'), recentCard('mike')];
+    const usage = { zeta: { uses: 9, lastUsedAt: daysBefore(0) } };
+    const text = renderCardIndex({}, sourceWithUsage(cards, usage), { now: GUIDANCE_NOW, detail: 'compact' });
+    expect(text.indexOf('[alpha]')).toBeGreaterThan(-1);
+    expect(text.indexOf('[alpha]')).toBeLessThan(text.indexOf('[mike]'));
+    expect(text.indexOf('[mike]')).toBeLessThan(text.indexOf('[zeta]'));
+  });
+
+  it('renders byte-identical text for the same card set under a different ranking', () => {
+    const cards = [recentCard('a'), recentCard('b'), recentCard('c')];
+    const first = renderCardIndex({}, sourceWithUsage(cards, {}), { now: GUIDANCE_NOW, detail: 'compact' });
+    const second = renderCardIndex(
+      {},
+      sourceWithUsage(cards, { b: { uses: 12, lastUsedAt: daysBefore(0) } }),
+      { now: GUIDANCE_NOW, detail: 'compact' },
+    );
+    expect(second).toBe(first);
+  });
+
+  it('caps the compact index at 2600 characters and clips fields at 160', () => {
+    const cards = Array.from({ length: 12 }, (_, index) =>
+      recentCard(String(index).padStart(2, '0'), {
+        delegationGuidance: 'g'.repeat(1000),
+        avoidGuidance: 'a'.repeat(1000),
+      }),
+    );
+    const text = renderCardIndex({}, sourceOf(cards), { now: GUIDANCE_NOW, detail: 'compact' });
+    expect(text.length).toBeLessThanOrEqual(COMPACT_CARDS_MAX_CHARS);
+    // Trim order: drop the avoid guidance first, then narrow the recommended
+    // text to the compact floor before removing any card.
+    expect(text).toContain('g'.repeat(96));
+    expect(text).not.toContain('g'.repeat(97));
+    expect(text).not.toContain('Do not use when:');
+  });
+
+  it('clips compact fields at 160 when the budget has room', () => {
+    const text = renderCardIndex({}, sourceOf([recentCard('a', { delegationGuidance: 'g'.repeat(1000) })]), {
+      now: GUIDANCE_NOW,
+      detail: 'compact',
+    });
+    expect(text).toContain('g'.repeat(160));
+    expect(text).not.toContain('g'.repeat(161));
+  });
+
+  it('caps the full index at 6000 characters and keeps wider fields', () => {
+    const cards = Array.from({ length: 12 }, (_, index) =>
+      recentCard(String(index).padStart(2, '0'), {
+        delegationGuidance: 'g'.repeat(1000),
+        avoidGuidance: 'a'.repeat(1000),
+      }),
+    );
+    const text = renderCardIndex({}, sourceOf(cards), { now: GUIDANCE_NOW, detail: 'full' });
+    expect(text.length).toBeLessThanOrEqual(FULL_CARDS_MAX_CHARS);
+    expect(text).toContain('g'.repeat(240));
+    expect(text).not.toContain('g'.repeat(241));
+  });
+
+  it('counts closed-pool cards without listing their guidance', () => {
+    const cards = [
+      recentCard('active'),
+      recentCard('stale', { createdAt: daysBefore(200) }),
+      { id: 'unused', name: 'Unused', delegationGuidance: 'Old.', enabled: true, source: 'local' as const, createdAt: daysBefore(45) },
+    ];
+    const text = renderCardIndex({}, sourceOf(cards), { now: GUIDANCE_NOW, detail: 'compact' });
+    expect(text).toContain('Card library: 3 card(s) total, 1 listed here, 2 in the closed pool.');
+    expect(text).not.toContain('Card stale');
+    expect(text).not.toContain('Unused');
+  });
+
+  it('renders nothing when the library has neither cards nor legacy roles', () => {
+    expect(renderCardIndex({}, undefined, { detail: 'compact' })).toBe('');
+    expect(renderCardIndex({}, sourceOf([]), { detail: 'compact' })).toBe('');
+  });
+
+  it('resolves the card pool audience from facts', () => {
+    expect(resolveCardPoolPlan(audienceFacts({ isDirector: true }), 'main-and-director', 'compact')).toEqual({
+      show: true,
+      director: true,
+      detail: 'compact',
+    });
+    expect(
+      resolveCardPoolPlan(
+        audienceFacts({ isDirector: true, audience: 'subagent' }),
+        'main-and-director',
+        'full',
+      ),
+    ).toEqual({ show: true, director: true, detail: 'full' });
+    expect(
+      resolveCardPoolPlan(audienceFacts({ audience: 'subagent' }), 'main-and-director', 'compact'),
+    ).toEqual({ show: false, director: false, detail: 'full' });
+    expect(
+      resolveCardPoolPlan(audienceFacts({ audience: 'subagent' }), 'all-delegators', 'compact'),
+    ).toEqual({ show: true, director: false, detail: 'full' });
+    expect(resolveCardPoolPlan(audienceFacts(), 'main-and-director', 'compact')).toEqual({
+      show: true,
+      director: false,
+      detail: 'full',
+    });
+    expect(
+      resolveCardPoolPlan(audienceFacts({ hasCardConsumer: false }), 'main-and-director', 'compact'),
+    ).toEqual({ show: false, director: false, detail: 'full' });
+  });
+});
+
+import {
+  applyGuidance,
+  CARDS_POLICY_SECTION_NAME,
+  GUIDANCE_SECTION_NAME,
+} from '../src/guidance.js';
+
+function guidanceRegistry() {
+  const sections: Array<{
+    name: string;
+    text: (context: { session?: unknown; agent?: unknown } | undefined) => string;
+  }> = [];
+  return {
+    sections,
+    ctx: {
+      get: (name: string) =>
+        name === 'systemPrompt'
+          ? {
+              section: (definition: {
+                name: string;
+                text: (context: { session?: unknown; agent?: unknown } | undefined) => string;
+              }) => {
+                sections.push(definition);
+                return () => {};
+              },
+            }
+          : undefined,
+    } as never,
+  };
+}
+
+const auditCardSource = {
+  list: (options?: { includeBuiltIn?: boolean }) =>
+    options?.includeBuiltIn === true ? [recentCard('a'), BUILTIN_DIRECTOR_CARD] : [recentCard('a')],
+};
+
+const rootAssemblyContext = {
+  session: { id: 'root', header: {} },
+  agent: { id: 'root-agent', ctx: {} },
+};
+
+describe('layered assembly audit', () => {
+  it('suppresses both sections and audits an unreadable tool catalog', () => {
+    const fake = guidanceRegistry();
+    const audits: string[] = [];
+    applyGuidance(fake.ctx, () => ({}), 'subagent_role', auditCardSource, () => false, {
+      layering: 'layered',
+      probeTools: () => undefined,
+      audit: (message) => audits.push(message),
+    });
+    const policy = fake.sections.find((section) => section.name === CARDS_POLICY_SECTION_NAME)!;
+    const index = fake.sections.find((section) => section.name === GUIDANCE_SECTION_NAME)!;
+    expect(policy.text(rootAssemblyContext)).toBe('');
+    expect(index.text(rootAssemblyContext)).toBe('');
+    expect(audits.some((message) => message.includes('unreadable'))).toBe(true);
+  });
+
+  it('suppresses both sections without an unreadable warning for a partial catalog', () => {
+    const fake = guidanceRegistry();
+    const audits: string[] = [];
+    applyGuidance(fake.ctx, () => ({}), 'subagent_role', auditCardSource, () => false, {
+      layering: 'layered',
+      probeTools: () => ['read', 'edit'],
+      audit: (message) => audits.push(message),
+    });
+    const index = fake.sections.find((section) => section.name === GUIDANCE_SECTION_NAME)!;
+    expect(index.text(rootAssemblyContext)).toBe('');
+    expect(audits.some((message) => message.includes('unreadable'))).toBe(false);
+  });
+
+  it('renders the pool when the delegation tool is visible', () => {
+    const fake = guidanceRegistry();
+    applyGuidance(fake.ctx, () => ({}), 'subagent_role', auditCardSource, () => false, {
+      layering: 'layered',
+      probeTools: () => ['subagent_role'],
+    });
+    const policy = fake.sections.find((section) => section.name === CARDS_POLICY_SECTION_NAME)!;
+    const index = fake.sections.find((section) => section.name === GUIDANCE_SECTION_NAME)!;
+    expect(policy.text(rootAssemblyContext)).toContain('Delegate with: subagent_role');
+    expect(index.text(rootAssemblyContext)).toContain('[a]');
+  });
+});

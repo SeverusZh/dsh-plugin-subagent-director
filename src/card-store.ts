@@ -66,6 +66,8 @@ export const CardBindingSchema = z.object({
   persona: z.string().max(CARD_LIMITS.promptLength).optional(),
   parentSessionId: z.string().trim().max(160).optional(),
   continuable: z.boolean().optional(),
+  retained: z.boolean().optional(),
+  lastSeenAt: z.number().int().nonnegative().optional(),
   createdAt: z.number().int().nonnegative(),
 });
 
@@ -732,7 +734,12 @@ export class CardService {
 
   /** Persist and expose the prompt snapshot bound to one child session. */
   async beginBinding(input: Omit<CardPromptBinding, 'createdAt'> & { createdAt?: number }): Promise<CardPromptBinding> {
-    const binding: CardPromptBinding = { ...input, createdAt: input.createdAt ?? Date.now() };
+    const createdAt = input.createdAt ?? Date.now();
+    const binding: CardPromptBinding = {
+      ...input,
+      createdAt,
+      lastSeenAt: input.lastSeenAt ?? createdAt,
+    };
     this.bindings.set(binding.sessionId, binding);
     this.pruneBindings();
     if (this.domain !== undefined) {
@@ -761,6 +768,7 @@ export class CardService {
   bindingText(sessionId: string): string {
     const binding = this.bindings.get(sessionId);
     if (binding === undefined) return '';
+    binding.lastSeenAt = Date.now();
     return renderCardPrompt({
       name: binding.cardName,
       systemPrompt: binding.systemPrompt,
@@ -791,8 +799,14 @@ export class CardService {
   private pruneBindings(): void {
     if (this.bindings.size <= MAX_BINDINGS) return;
     const ordered = [...this.bindings.values()].sort((a, b) => {
-      const ephemeral = (binding: CardPromptBinding): number => (binding.continuable === true ? 1 : 0);
-      return ephemeral(a) - ephemeral(b) || a.createdAt - b.createdAt;
+      const kept = (binding: CardPromptBinding): number => (binding.retained === true ? 1 : 0);
+      const resumable = (binding: CardPromptBinding): number => (binding.continuable === true ? 1 : 0);
+      return (
+        kept(a) - kept(b) ||
+        resumable(a) - resumable(b) ||
+        (a.lastSeenAt ?? a.createdAt) - (b.lastSeenAt ?? b.createdAt) ||
+        a.createdAt - b.createdAt
+      );
     });
     for (const binding of ordered.slice(0, this.bindings.size - MAX_BINDINGS)) {
       this.bindings.delete(binding.sessionId);
@@ -827,4 +841,3 @@ export interface CardServiceLike {
   ): Promise<CardMigrationResult>;
   dispose(): Promise<void>;
 }
-

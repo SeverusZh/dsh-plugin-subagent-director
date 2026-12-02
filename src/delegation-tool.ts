@@ -639,6 +639,7 @@ export function createDelegationTool(options: {
 
       let childId: SessionId | undefined;
       let cardBindingStarted = false;
+      const retainBinding = config.promptLayering !== 'legacy';
       if (card !== undefined && cardPrompt.length > 0) {
         if (localTransport) {
           childId = SessionId(randomUUID());
@@ -651,6 +652,7 @@ export function createDelegationTool(options: {
               ...(card.persona !== undefined ? { persona: card.persona } : {}),
               parentSessionId: String(parent.id),
               continuable: transportProvider.prepareContinuable !== undefined,
+              ...(retainBinding ? { retained: true } : {}),
             });
             cardBindingStarted = true;
           } catch (error) {
@@ -704,11 +706,13 @@ export function createDelegationTool(options: {
 
       // Foreground: the caller owns the result (delivery 'caller'), so await the
       // activation's result, map a non-completed stop reason to an error, and
-      // dispose idempotently. The card prompt binding is released only after the
-      // run settles, so the child's whole turn sees its fixed prompt.
+      // dispose idempotently. A layered binding stays for the child session
+      // lifetime so later turns keep the same card text; only a failed start
+      // releases it. The legacy path keeps the old release-on-settle behaviour.
       if (!decision.runInBackground) {
+        let activation: SubagentActivation;
         try {
-          const activation = await ctx.subagents.startActivation({
+          activation = await ctx.subagents.startActivation({
             provider: transportName,
             label: args.description,
             ...request,
@@ -716,11 +720,17 @@ export function createDelegationTool(options: {
             signal: exec.signal,
             delivery: 'caller',
           });
+        } catch (error) {
+          // A failed start leaves no child session, so its binding is dropped.
+          await releaseCardBinding();
+          throw error;
+        }
+        try {
           const execution = await settleForegroundActivation(activation);
           await noteCardUse();
           return execution;
         } finally {
-          await releaseCardBinding();
+          if (!retainBinding) await releaseCardBinding();
         }
       }
 

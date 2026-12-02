@@ -2,6 +2,44 @@
 
 本项目的所有显著变更都会记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.10.1 - 2026-12-02
+
+本版本包含新增能力与默认行为变更，按发布方要求以补丁版本发布。
+
+### 新增
+
+- **提示词分层注入** — 卡池段按受众与可见工具面注入：Director 根与 Director 子代理读取
+  compact 索引（字段 160/96、段上限 2600 字符），普通子代理默认零卡池，非 Director 根仅在
+  可见 `subagent_role` 或 `subagent_card_*` 时读取 full 索引（字段 480/480、段上限 6000 字符）；
+  工具目录不可读时 Director 受众仍保留 compact 索引且不告警，非 Director 根与普通子代理按
+  无消费面处理并告警。新增 `promptLayering`、`cardPoolAudience`、
+  `cardPoolDetail` 三个组合层开关，默认 layered / main-and-director / compact。
+- **角色事实常驻** — 委派时把卡片快照写入子会话日志 `plugin:subagent-director/card-prompt`，
+  卡片段按“会话回执 → 存储绑定 → 最近非空已提交文本”解析；前台委派首轮结束后不再释放绑定，
+  只在 `startActivation` 失败时释放。
+- **规则与状态分离** — 卡池规则改为常量段 `subagent-director:cards-policy`，状态索引保留旧名
+  `subagent-director:cards`；索引按卡片 id 升序，排名只决定入选集合。
+
+### 变更
+
+- **卡池预算收缩** — Director 受众索引上限 2600 字符，非 Director 根 6000 字符；删去每卡重复的
+  `Delegate with:` 行，委派语法只在规则段出现一次。
+- **绑定裁剪** — 绑定新增 retained / lastSeenAt；超过 500 条时优先淘汰未保留、非 continuable
+  且最久未见的记录。
+- **close_subagent** — 分层模式只释放 resident，不再删除卡片事实。
+- **legacy 回退** — `promptLayering: legacy` 恢复旧的全量卡池、前台结束释放绑定与 disposed
+  释放；数据层无迁移，旧绑定可直接读取。
+
+### 兼容性
+
+- 新增组合层字段重启生效；`engines.dsh` 与 peer 依赖声明不变，仍要求 DSH 0.2.3-alpha.3 及以上。
+- 升级后旧 worker 会话首次组装会收到一次卡池撤回通知，属预期迁移；卡片段由回执与已提交文本保持。
+
+### 验证
+
+- 本机 DSH 0.2.3-alpha.3：typecheck、45 个测试文件 538 项通过（1 跳过）、构建通过；
+  真实 headless 实例 layered 与 legacy 对照验证。
+
 ## 0.10.0 - 2026-12-01
 
 ### 新增

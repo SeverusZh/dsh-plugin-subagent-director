@@ -38,3 +38,74 @@ describe('card prompt section', () => {
     expect(applyCardPromptSection(ctx, () => 'x')).toBeUndefined();
   });
 });
+
+import { lastCommittedCardText } from '../src/card-prompt.js';
+
+interface SectionLike {
+  name?: string;
+  state?: 'active' | 'retired';
+  contentIndex?: number;
+}
+
+function systemMessage(text: string, section: SectionLike = { name: CARD_PROMPT_SECTION_NAME, state: 'active', contentIndex: 0 }) {
+  return {
+    role: 'system',
+    content: [{ type: 'text', text }],
+    source: { kind: 'system-prompt', sections: [section] },
+  };
+}
+
+function sessionOf(id: string, messages: ReturnType<typeof systemMessage>[]) {
+  return { id, deriveMessages: () => messages };
+}
+
+describe('card prompt resolution order', () => {
+  function sectionText(resolution: Parameters<typeof applyCardPromptSection>[1]) {
+    const fake = fakeContext();
+    applyCardPromptSection(fake.ctx, resolution);
+    return fake.sections[0]!.text as (context: { session?: { id: string } }) => string;
+  }
+
+  it('prefers the durable receipt over the binding and the committed text', () => {
+    const text = sectionText({
+      boundText: () => 'BOUND',
+      receiptText: () => 'RECEIPT',
+      committedFallback: true,
+    });
+    expect(text({ session: sessionOf('child-1', [systemMessage('COMMITTED')]) })).toBe('RECEIPT');
+  });
+
+  it('falls back to the binding when no receipt exists yet', () => {
+    const text = sectionText({
+      boundText: (id) => (id === 'child-1' ? 'BOUND' : ''),
+      receiptText: () => '',
+      committedFallback: true,
+    });
+    expect(text({ session: sessionOf('child-1', [systemMessage('COMMITTED')]) })).toBe('BOUND');
+    expect(text({ session: sessionOf('other', [systemMessage('COMMITTED')]) })).toBe('COMMITTED');
+  });
+
+  it('uses the latest non-empty committed text when receipt and binding are gone', () => {
+    const text = sectionText({
+      boundText: () => '',
+      committedFallback: true,
+    });
+    const messages = [systemMessage('OLD'), systemMessage('NEW')];
+    expect(text({ session: sessionOf('child-1', messages) })).toBe('NEW');
+  });
+
+  it('ignores a retirement record and keeps the last effective text', () => {
+    const retired = systemMessage('', { name: CARD_PROMPT_SECTION_NAME, state: 'retired' });
+    expect(lastCommittedCardText(sessionOf('child-1', [retired, systemMessage('OLD')]))).toBe('OLD');
+  });
+
+  it('returns an empty string when the committed fallback is disabled', () => {
+    const text = sectionText({ boundText: () => '', committedFallback: false });
+    expect(text({ session: sessionOf('child-1', [systemMessage('COMMITTED')]) })).toBe('');
+  });
+
+  it('ignores committed messages from another section', () => {
+    const other = systemMessage('OTHER', { name: 'subagent-director:cards', state: 'active', contentIndex: 0 });
+    expect(lastCommittedCardText(sessionOf('child-1', [other]))).toBe('');
+  });
+});
