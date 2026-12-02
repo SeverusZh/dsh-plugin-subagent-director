@@ -17,7 +17,7 @@
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **Pending release 0.11.0** (npm registry still serves 0.10.0; links become valid after publish): [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **Latest release 0.10.1**: [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.10.1) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 

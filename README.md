@@ -17,7 +17,7 @@
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **待发布 0.11.0**（npm registry 仍为 0.10.0，发布后生效）：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.0) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **最新发布 0.10.1**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.10.1) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 

@@ -69,7 +69,7 @@ export type CardPoolDetail = 'compact' | 'full';
 /** Whether ordinary delegating children also receive the card pool. */
 export type CardPoolAudience = 'main-and-director' | 'all-delegators';
 
-/** Prompt layering switch: audience-scoped sections or the pre-0.11 pool. */
+/** Prompt layering switch: audience-scoped sections or the pre-layering pool. */
 export type PromptLayering = 'layered' | 'legacy';
 
 /** Model-facing detail tool named by the truncated-guidance note. */

@@ -2,9 +2,7 @@
 
 本项目的所有显著变更都会记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
-## 0.11.0 - 2026-12-02
-
-状态：待发布。npm registry 仍为 0.10.0，未创建 Git tag；发布后本节描述才对外可用。
+## 0.10.1 - 2026-12-02
 
 ### 新增
 

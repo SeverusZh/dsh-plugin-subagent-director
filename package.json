@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-subagent-director",
-  "version": "0.11.0",
+  "version": "0.10.1",
   "description": "Subagent Director: character cards for role-bound subagents plus Director Mode, an orchestration-only Agent Preset whose main agent delegates every task through a card and uses Agent Teams by default.",
   "type": "module",
   "main": "lib/index.js",

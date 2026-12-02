@@ -263,7 +263,7 @@ describe('layered prompt injection on the real host registry', () => {
     expect(sectionText(second, CARD_PROMPT_SECTION_NAME)).toBe(firstCard);
     expect(second.systemUpdates(false)).toHaveLength(0);
 
-    // The pre-0.11 foreground path released the binding after the run settled.
+    // The pre-layering foreground path released the binding after the run settled.
     await cards.endBinding('bound-child');
     const third = await systemPrompt.assemble({ session, agent });
     expect(sectionText(third, CARD_PROMPT_SECTION_NAME)).toBe(firstCard);
