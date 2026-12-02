@@ -24,7 +24,9 @@ function harness(options: {
   directorGuard?: boolean;
   agentPresetCapability?: boolean;
   failStart?: boolean;
+  failResult?: boolean;
   forceContinuable?: boolean;
+  promptLayering?: 'layered' | 'legacy';
 }) {
   const cardsCreated = createCardService();
   const cards = cardsCreated.service;
@@ -44,7 +46,9 @@ function harness(options: {
   const activation = (spec: { childId?: string }) => ({
     childId: spec.childId ?? 'generated-child',
     name: 'agent-1',
-    result: Promise.resolve({ stopReason: 'completed' as const, output: [] }),
+    result: options.failResult === true
+      ? Promise.reject(new Error('child run failed'))
+      : Promise.resolve({ stopReason: 'completed' as const, output: [] }),
     dispose: async () => {},
   });
   const startActivation = async (spec: {
@@ -102,6 +106,7 @@ function harness(options: {
     toolName: 'subagent_role',
     enableRunInBackground: true,
     backgroundMode: options.continuable === true ? ('continuable' as const) : ('one-shot' as const),
+    ...(options.promptLayering === undefined ? {} : { promptLayering: options.promptLayering }),
   };
   const tool = createDelegationTool({
     ctx,
@@ -125,7 +130,7 @@ function harness(options: {
 beforeEach(() => {});
 
 describe('character-card delegation', () => {
-  it('reserves a child id, injects the fixed prompt as a binding, and cleans up a foreground run', async () => {
+  it('reserves a child id, injects the fixed prompt as a binding, and keeps it after a foreground run', async () => {
     const h = harness({});
     await h.cards.ready();
     await h.cards.put(
@@ -147,11 +152,58 @@ describe('character-card delegation', () => {
     expect(h.calls).toHaveLength(1);
     expect(h.calls[0]?.childId).toBeDefined();
     expect(h.calls[0]?.childId).not.toBe('generated-child');
-    expect(h.cards.bindingText(h.calls[0]!.childId!)).toBe('');
+    expect(h.cards.bindingText(h.calls[0]!.childId!)).toContain('Character card: Reviewer');
     expect(h.calls[0]?.promptAtStart).toContain('Character card: Reviewer');
     expect(h.calls[0]?.promptAtStart).toContain('You are a reviewer.');
     expect(h.calls[0]?.agentOptions).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'high' });
     expect(h.calls[0]?.prompt[0]?.text).toBe('Do the work');
+  });
+
+  it('releases the binding when a foreground run fails to start', async () => {
+    const h = harness({ failStart: true });
+    await h.cards.ready();
+    await h.cards.put(
+      { id: 'reviewer', name: 'Reviewer', delegationGuidance: 'Review work.', systemPrompt: 'You are a reviewer.' },
+      { create: true },
+    );
+    await expect(
+      (h.tool as { execute: (args: unknown, exec: unknown) => Promise<unknown> }).execute(
+        { description: 'review', prompt: 'Do the work', role: 'reviewer', run_in_background: false },
+        h.exec,
+      ),
+    ).rejects.toThrow(/refused to start/);
+    expect(h.cards.bindingCount()).toBe(0);
+  });
+
+  it('keeps the binding when the child run fails after a started foreground delegation', async () => {
+    const h = harness({ failResult: true });
+    await h.cards.ready();
+    await h.cards.put(
+      { id: 'reviewer', name: 'Reviewer', delegationGuidance: 'Review work.', systemPrompt: 'You are a reviewer.' },
+      { create: true },
+    );
+    await expect(
+      (h.tool as { execute: (args: unknown, exec: unknown) => Promise<unknown> }).execute(
+        { description: 'review', prompt: 'Do the work', role: 'reviewer', run_in_background: false },
+        h.exec,
+      ),
+    ).rejects.toThrow(/child run failed/);
+    expect(h.cards.bindingText(h.calls[0]!.childId!)).toContain('You are a reviewer.');
+  });
+
+  it('releases the binding after settle only in legacy layering', async () => {
+    const h = harness({ promptLayering: 'legacy' });
+    await h.cards.ready();
+    await h.cards.put(
+      { id: 'reviewer', name: 'Reviewer', delegationGuidance: 'Review work.', systemPrompt: 'You are a reviewer.' },
+      { create: true },
+    );
+    await (h.tool as { execute: (args: unknown, exec: unknown) => Promise<unknown> }).execute(
+      { description: 'review', prompt: 'Do the work', role: 'reviewer', run_in_background: false },
+      h.exec,
+    );
+    expect(h.calls[0]?.promptAtStart).toContain('You are a reviewer.');
+    expect(h.cards.bindingText(h.calls[0]!.childId!)).toBe('');
   });
 
   it('keeps a continuable binding after a background start', async () => {

@@ -14,6 +14,7 @@ import {
   createCloseSubagentTool,
 } from '../src/close-tool.js';
 import { clearResidentHandles, closeResident, forgetResident, trackResident } from '../src/resident-handles.js';
+import { createCardService } from './card-fixtures.js';
 
 function fakeActivation(childId: string, dispose: () => Promise<void> = async () => {}): SubagentActivation {
   return {
@@ -80,6 +81,26 @@ describe('createCloseSubagentTool', () => {
     ]);
     expect([first, second]).toEqual(['closed', 'closed']);
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the card binding after release in layered mode', async () => {
+    const { service } = createCardService();
+    await service.ready();
+    await service.beginBinding({ sessionId: 'child-9', cardId: 'a', cardName: 'A', retained: true });
+    trackResident('agent-1', fakeActivation('child-9'));
+    const tool = createCloseSubagentTool({ ctx: {} as never, cards: service, retainBinding: true });
+    await tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never);
+    expect(service.binding('child-9')).toBeDefined();
+  });
+
+  it('removes the card binding after release without retainBinding', async () => {
+    const { service } = createCardService();
+    await service.ready();
+    await service.beginBinding({ sessionId: 'child-9', cardId: 'a', cardName: 'A' });
+    trackResident('agent-1', fakeActivation('child-9'));
+    const tool = createCloseSubagentTool({ ctx: {} as never, cards: service });
+    await tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never);
+    expect(service.binding('child-9')).toBeUndefined();
   });
 
   it('forgets a receipt after the host disposes the child', async () => {

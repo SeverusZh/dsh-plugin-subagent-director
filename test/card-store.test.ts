@@ -239,6 +239,34 @@ describe('active prompt bindings', () => {
     await restarted.ready();
     expect(restarted.bindingText('child-1')).toContain('Persona:\nP');
   });
+
+  it('keeps retained and last-seen fields on the stored record', async () => {
+    const binding = await service.beginBinding({
+      sessionId: 'child-retained',
+      cardId: 'a',
+      cardName: 'A',
+      retained: true,
+      createdAt: 1000,
+    });
+    expect(binding.retained).toBe(true);
+    expect(binding.lastSeenAt).toBe(1000);
+    expect(memory.tables.get('bindings')?.get('child-retained')).toMatchObject({ retained: true, lastSeenAt: 1000 });
+  });
+
+  it('evicts an unretained binding before a retained one', async () => {
+    for (let index = 0; index < 501; index += 1) {
+      await service.beginBinding({
+        sessionId: 'child-' + String(index),
+        cardId: 'a',
+        cardName: 'A',
+        retained: index === 0,
+        createdAt: index + 1,
+      });
+    }
+    expect(service.binding('child-0')?.retained).toBe(true);
+    expect(service.binding('child-1')).toBeUndefined();
+    expect(service.bindingCount()).toBe(500);
+  });
 });
 
 describe('built-in director card', () => {

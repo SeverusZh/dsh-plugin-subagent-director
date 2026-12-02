@@ -47,9 +47,14 @@ export function createCloseSubagentOutputSchema(): ValueSchemaSpec {
 }
 
 /** Create the close_subagent ToolDefinition. The ctx argument is accepted for
- * composition symmetry; release uses the shared receipt registry. */
-export function createCloseSubagentTool(options: { ctx: Context; cards?: CardService }) {
-  const { cards } = options;
+ * composition symmetry; release uses the shared receipt registry. Layered mode
+ * keeps the card fact after the resident handle is released. */
+export function createCloseSubagentTool(options: {
+  ctx: Context;
+  cards?: CardService;
+  retainBinding?: boolean;
+}) {
+  const { cards, retainBinding } = options;
   return defineTool({
     name: CLOSE_SUBAGENT_TOOL_NAME,
     description:
@@ -96,7 +101,7 @@ export function createCloseSubagentTool(options: { ctx: Context; cards?: CardSer
           `${ERROR_PREFIX} close_subagent target "${args.subagent_id}" is not a direct child of the calling agent`,
         );
       }
-      if (cards !== undefined) {
+      if (cards !== undefined && retainBinding !== true) {
         try {
           await cards.endBinding(args.subagent_id);
         } catch {

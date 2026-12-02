@@ -220,6 +220,10 @@ export interface CardPromptBinding {
   parentSessionId?: string;
   /** Continuable children keep their prompt across later turns and cold resumes. */
   continuable?: boolean;
+  /** Kept for the whole child session lifetime; eviction prefers other records. */
+  retained?: boolean;
+  /** Last assembly that read this record, used to order eviction. */
+  lastSeenAt?: number;
   createdAt: number;
 }
 
