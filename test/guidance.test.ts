@@ -363,3 +363,85 @@ describe('layered card pool', () => {
     ).toEqual({ show: false, director: false, detail: 'full' });
   });
 });
+
+import {
+  applyGuidance,
+  CARDS_POLICY_SECTION_NAME,
+  GUIDANCE_SECTION_NAME,
+} from '../src/guidance.js';
+
+function guidanceRegistry() {
+  const sections: Array<{
+    name: string;
+    text: (context: { session?: unknown; agent?: unknown } | undefined) => string;
+  }> = [];
+  return {
+    sections,
+    ctx: {
+      get: (name: string) =>
+        name === 'systemPrompt'
+          ? {
+              section: (definition: {
+                name: string;
+                text: (context: { session?: unknown; agent?: unknown } | undefined) => string;
+              }) => {
+                sections.push(definition);
+                return () => {};
+              },
+            }
+          : undefined,
+    } as never,
+  };
+}
+
+const auditCardSource = {
+  list: (options?: { includeBuiltIn?: boolean }) =>
+    options?.includeBuiltIn === true ? [recentCard('a'), BUILTIN_DIRECTOR_CARD] : [recentCard('a')],
+};
+
+const rootAssemblyContext = {
+  session: { id: 'root', header: {} },
+  agent: { id: 'root-agent', ctx: {} },
+};
+
+describe('layered assembly audit', () => {
+  it('suppresses both sections and audits an unreadable tool catalog', () => {
+    const fake = guidanceRegistry();
+    const audits: string[] = [];
+    applyGuidance(fake.ctx, () => ({}), 'subagent_role', auditCardSource, () => false, {
+      layering: 'layered',
+      probeTools: () => undefined,
+      audit: (message) => audits.push(message),
+    });
+    const policy = fake.sections.find((section) => section.name === CARDS_POLICY_SECTION_NAME)!;
+    const index = fake.sections.find((section) => section.name === GUIDANCE_SECTION_NAME)!;
+    expect(policy.text(rootAssemblyContext)).toBe('');
+    expect(index.text(rootAssemblyContext)).toBe('');
+    expect(audits.some((message) => message.includes('unreadable'))).toBe(true);
+  });
+
+  it('suppresses both sections without an unreadable warning for a partial catalog', () => {
+    const fake = guidanceRegistry();
+    const audits: string[] = [];
+    applyGuidance(fake.ctx, () => ({}), 'subagent_role', auditCardSource, () => false, {
+      layering: 'layered',
+      probeTools: () => ['read', 'edit'],
+      audit: (message) => audits.push(message),
+    });
+    const index = fake.sections.find((section) => section.name === GUIDANCE_SECTION_NAME)!;
+    expect(index.text(rootAssemblyContext)).toBe('');
+    expect(audits.some((message) => message.includes('unreadable'))).toBe(false);
+  });
+
+  it('renders the pool when the delegation tool is visible', () => {
+    const fake = guidanceRegistry();
+    applyGuidance(fake.ctx, () => ({}), 'subagent_role', auditCardSource, () => false, {
+      layering: 'layered',
+      probeTools: () => ['subagent_role'],
+    });
+    const policy = fake.sections.find((section) => section.name === CARDS_POLICY_SECTION_NAME)!;
+    const index = fake.sections.find((section) => section.name === GUIDANCE_SECTION_NAME)!;
+    expect(policy.text(rootAssemblyContext)).toContain('Delegate with: subagent_role');
+    expect(index.text(rootAssemblyContext)).toContain('[a]');
+  });
+});

@@ -83,16 +83,27 @@ describe('readAudienceFacts', () => {
     expect(factsOf({ parentSession: 'parent', agentPreset: 'director' }, []).audience).toBe('root');
   });
 
-  it('keeps a conservative consumer for a root when the catalog is unreadable', () => {
-    expect(factsOf({}, undefined).hasCardConsumer).toBe(true);
-    expect(factsOf({}, undefined).catalogReadable).toBe(false);
+  it('treats an unreadable catalog as no consumer for a root', () => {
+    const facts = factsOf({}, undefined);
+    expect(facts.catalogReadable).toBe(false);
+    expect(facts.hasCardConsumer).toBe(false);
+  });
+
+  it('treats a partially readable catalog without card tools as no consumer', () => {
+    const facts = factsOf({}, ['read', 'edit', 'todo_write']);
+    expect(facts.catalogReadable).toBe(true);
+    expect(facts.hasCardConsumer).toBe(false);
+  });
+
+  it('keeps the Director pool even when its catalog is unreadable', () => {
+    expect(factsOf({}, undefined, true).hasCardConsumer).toBe(true);
   });
 
   it('keeps a child without a pool when the catalog is unreadable', () => {
     expect(factsOf({ origin: 'subagent' }, undefined).hasCardConsumer).toBe(false);
   });
 
-  it('treats a PTC program-entry catalog as unreadable for a root', () => {
+  it('keeps a PTC program-entry root conservative', () => {
     expect(factsOf({}, ['run_code']).hasCardConsumer).toBe(true);
     expect(factsOf({ origin: 'subagent' }, ['run_code']).hasCardConsumer).toBe(false);
   });

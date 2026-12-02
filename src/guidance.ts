@@ -543,6 +543,36 @@ export function applyGuidance(
       delegationTool: toolName,
       ...(options.probeTools === undefined ? {} : { probeTools: options.probeTools }),
     });
+  /**
+   * Resolve the card-pool plan for one assembly and audit a degraded or
+   * inconsistent audience. Returns undefined when the sections must stay empty.
+   */
+  const planFor = (context: GuidanceAssemblyContext | undefined): CardPoolPlan | undefined => {
+    const facts = factsOf(context);
+    const plan = resolveCardPoolPlan(facts, audience, detail);
+    // A missing agent means the assembly has no live subject; only an agent
+    // whose catalog probe failed is the degraded case worth reporting.
+    const probeFailed = context?.agent !== undefined && !facts.catalogReadable;
+    if (audit !== undefined && probeFailed && !facts.isDirector) {
+      audit('tool catalog is unreadable for this assembly; the card pool stays hidden');
+    }
+    if (!plan.show) {
+      if (audit !== undefined && facts.hasCardManagementTool && !facts.isDirector) {
+        audit('card management tools are visible to a non-Director audience; the card pool stays hidden');
+      }
+      return undefined;
+    }
+    // Invariant I8: a pool section may render only when the audience can
+    // consume cards. Director and the explicit all-delegators opt-in are the
+    // documented exceptions; anything else is a composition defect.
+    const allowedWithoutConsumer =
+      facts.isDirector || (facts.audience === 'subagent' && audience === 'all-delegators');
+    if (!facts.hasCardConsumer && !allowedWithoutConsumer) {
+      audit?.('card pool section was requested without a visible card consumption surface; suppressed');
+      return undefined;
+    }
+    return plan;
+  };
 
   const register = (systemPrompt: SectionRegistryLike): (() => void) => {
     if (layering === 'legacy') {
@@ -562,8 +592,8 @@ export function applyGuidance(
       order: CARDS_POLICY_SECTION_ORDER,
       interpolate: false,
       text: (context) => {
-        const plan = resolveCardPoolPlan(factsOf(context), audience, detail);
-        if (!plan.show) return '';
+        const plan = planFor(context);
+        if (plan === undefined) return '';
         // Rules about a pool that has no entries would teach a dead tool.
         if (!hasCardPoolEntries(getSettings(context?.agent), cards, plan.director)) return '';
         return renderCardsPolicy(plan.director, toolName);
@@ -574,14 +604,8 @@ export function applyGuidance(
       order: CARD_INDEX_SECTION_ORDER,
       interpolate: false,
       text: (context) => {
-        const facts = factsOf(context);
-        const plan = resolveCardPoolPlan(facts, audience, detail);
-        if (!plan.show) {
-          if (audit !== undefined && facts.hasCardManagementTool && !facts.isDirector) {
-            audit('card management tools are visible to a non-Director audience; the card pool stays hidden');
-          }
-          return '';
-        }
+        const plan = planFor(context);
+        if (plan === undefined) return '';
         return renderCardIndex(getSettings(context?.agent), cards, {
           director: plan.director,
           detail: plan.detail,

@@ -214,6 +214,32 @@ describe('layered prompt injection on the real host registry', () => {
     expect(sectionText(assembly, GUIDANCE_SECTION_NAME)).toBe('');
   });
 
+  it('gives a root with an unreadable tool catalog no card pool', async () => {
+    const session = rootSession('unreadable-root');
+    const agent = {
+      id: session.id,
+      session,
+      ctx: {
+        tools: {
+          getAll: () => {
+            throw new Error('catalog unavailable');
+          },
+        },
+      },
+    };
+    const assembly = await systemPrompt.assemble({ session, agent });
+    expect(sectionText(assembly, CARDS_POLICY_SECTION_NAME)).toBe('');
+    expect(sectionText(assembly, GUIDANCE_SECTION_NAME)).toBe('');
+  });
+
+  it('gives a root with a partial catalog no card pool', async () => {
+    const session = rootSession('partial-root');
+    const agent = agentOf(session, ['read', 'edit', 'glob']);
+    const assembly = await systemPrompt.assemble({ session, agent });
+    expect(sectionText(assembly, CARDS_POLICY_SECTION_NAME)).toBe('');
+    expect(sectionText(assembly, GUIDANCE_SECTION_NAME)).toBe('');
+  });
+
   it('keeps the child card section byte-identical across turns and after the binding is released', async () => {
     const session = childSession('bound-child');
     await cards.beginBinding({

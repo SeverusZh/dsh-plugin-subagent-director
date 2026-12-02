@@ -4,8 +4,10 @@
  * One assembly carries the card pool only when its session can consume it.
  * The facts combine the Director preset, the Host session header (origin,
  * delegation depth, parent, preset), and the live tool catalog. They never
- * mutate the session or the catalog; an unreadable catalog degrades to the
- * conservative answer instead of injecting the pool into an unknown session.
+ * mutate the session or the catalog. An unreadable catalog is treated as no
+ * consumption surface, so the pool is never injected into an unknown session;
+ * a PTC program-entry catalog is the one deliberate exception because run_code
+ * reaches the registry tools behind the program entry.
  */
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Session } from '@deepseek-ai/dsh-session';
@@ -114,14 +116,14 @@ export function readAudienceFacts(
   const hasDelegationTool = names?.includes(options.delegationTool) === true;
   const catalogReadable = names !== undefined;
   // The PTC program entry hides the registry tools behind run_code, so its
-  // catalog cannot prove the absence of a delegation surface.
+  // catalog cannot prove the absence of a delegation surface. This is not the
+  // unreadable case: a missing probe answer always means no surface.
   const hiddenByProgramEntry = names?.includes(PROGRAM_ENTRY_TOOL) === true;
-  const conservative = !catalogReadable || hiddenByProgramEntry;
   const hasCardConsumer =
     isDirector ||
     hasCardManagementTool ||
     hasDelegationTool ||
-    (conservative && audience !== 'subagent');
+    (catalogReadable && hiddenByProgramEntry && audience !== 'subagent');
   const session = context?.session ?? agent?.session;
   return {
     isDirector,
