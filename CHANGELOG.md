@@ -2,6 +2,17 @@
 
 本项目的所有显著变更都会记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.11.0 - 2026-12-14
+
+### 变更
+
+- **DSH 0.3.0-rc.1 适配（rc.1-only）** — 移除对已删除的 `SubagentProvider.prepareContinuable`
+  的引用，改用 `continuable: true` 判定本地可持续子代理；内置 spawn/fork 在 rc.1 已声明该能力，
+  委派工具与 `close_subagent` 行为不变。
+- **依赖与门槛升级** — `engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 提升到 `>=0.3.0-rc.1`；
+  devDependencies 对齐 DSH 0.3.0-rc.1、cordis `~4.2.0`、schemastery `3.20.0`，并重新生成
+  `package-lock.json`。0.2.x 不再支持，0.2.x 用户请停留在 0.10.1。
+
 ## 0.10.1 - 2026-12-02
 
 本版本包含新增能力与默认行为变更，按发布方要求以补丁版本发布。

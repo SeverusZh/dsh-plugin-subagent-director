@@ -102,9 +102,9 @@ export type DelegationToolParameters = {
  * context: description/prompt are required; role/provider/model/reasoningEffort
  * are optional; run_in_background appears only when enableRunInBackground is not
  * false. In continuable mode its description notes the default of true, the
- * durable-child-id return shape, and the foreground fallback a transport without
- * prepareContinuable produces. The tool built by createDelegationTool uses this
- * same builder, so the tested shape is the shipped shape.
+ * durable-child-id return shape, and the foreground fallback a non-continuable
+ * transport produces. The tool built by createDelegationTool uses this same
+ * builder, so the tested shape is the shipped shape.
  */
 
 export function createDelegationParameters(
@@ -582,8 +582,7 @@ export function createDelegationTool(options: {
         cards !== undefined && route.roleId !== undefined ? cards.resolveCard(route.roleId, { includeBuiltIn }) : undefined;
       const card = resolvedCard?.card;
       const cardPrompt = card !== undefined ? renderCardPrompt(card) : '';
-      const localTransport =
-        transportProvider.prepareContinuable !== undefined || transportName === 'spawn' || transportName === 'fork';
+      const localTransport = transportProvider.continuable === true;
       // FR-8.1: an explicitly supplied provider must be routable — never silently swapped.
       const explicitProvider = isEmpty(args.provider) ? undefined : args.provider;
       if (explicitProvider !== undefined && !isProviderRoutable(ctx, explicitProvider)) {
@@ -630,7 +629,7 @@ export function createDelegationTool(options: {
       let decision = resolveDelegationMode(args, { backgroundEnabled, continuable });
       // A continuable instance must never hand back a job id its caller cannot
       // collect: without a kept child conversation the call waits for the result.
-      if (decision.runInBackground && continuable && transportProvider.prepareContinuable === undefined) {
+      if (decision.runInBackground && continuable && transportProvider.continuable !== true) {
         warnings.push(
           `${ERROR_PREFIX} transport "${transportName}" cannot keep a background child conversation; this delegation waits for the result instead`,
         );
@@ -651,7 +650,7 @@ export function createDelegationTool(options: {
               ...(card.systemPrompt !== undefined ? { systemPrompt: card.systemPrompt } : {}),
               ...(card.persona !== undefined ? { persona: card.persona } : {}),
               parentSessionId: String(parent.id),
-              continuable: transportProvider.prepareContinuable !== undefined,
+              continuable: transportProvider.continuable === true,
               ...(retainBinding ? { retained: true } : {}),
             });
             cardBindingStarted = true;
@@ -736,9 +735,9 @@ export function createDelegationTool(options: {
 
       // Background: the runtime owns result delivery (delivery 'parent') and
       // notifies the parent model when the child settles; return the durable
-      // child id immediately. A provider with prepareContinuable yields a local
-      // child the parent can later steer with send_message (continuable);
-      // otherwise the child is a one-shot external execution (background).
+      // child id immediately. A continuable provider yields a local child the
+      // parent can later steer with send_message (continuable); otherwise the
+      // child is a one-shot external execution (background).
       let started = false;
       try {
         const activation = await ctx.subagents.startActivation({
@@ -751,7 +750,7 @@ export function createDelegationTool(options: {
         });
         started = true;
         await noteCardUse();
-        if (transportProvider.prepareContinuable !== undefined) {
+        if (transportProvider.continuable === true) {
           trackResident(String(parent.id), activation);
           return { kind: 'continuable' as const, subagentId: activation.childId };
         }

@@ -33,7 +33,7 @@ describe('Director preset lifecycle', () => {
       name: 'spawn',
       capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
       inheritsParentContext: false,
-      prepareContinuable: async () => ({}),
+      continuable: true,
     };
     const agent = {
       id: 'agent-1',
@@ -160,7 +160,7 @@ describe('Director preset lifecycle', () => {
         name: 'spawn',
         capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
         inheritsParentContext: false,
-        prepareContinuable: async () => ({}),
+        continuable: true,
       }),
       startActivation: async () => ({
         childId: 'x',
@@ -232,7 +232,7 @@ describe('Director preset lifecycle', () => {
         name: 'spawn',
         capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
         inheritsParentContext: false,
-        prepareContinuable: async () => ({}),
+        continuable: true,
       }),
       startActivation: async () => ({
         childId: 'x',
@@ -311,7 +311,7 @@ function raceHarness() {
       name: 'spawn',
       capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
       inheritsParentContext: false,
-      prepareContinuable: async () => ({}),
+      continuable: true,
     }),
     startActivation: async () => ({
       childId: 'x',

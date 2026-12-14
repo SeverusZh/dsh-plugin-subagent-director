@@ -55,9 +55,9 @@ export interface DirectorConfig {
    * 'one-shot' defaults calls to foreground (delivery 'caller', the tool awaits
    * the result); a background call (delivery 'parent') returns the durable
    * child id and the runtime notifies the parent. 'continuable' defaults calls
-   * to background and requires the transport provider's prepareContinuable
-   * capability (validated at mount), so the child is a local session the parent
-   * can later steer with send_message (FR-5.3).
+   * to background and requires the transport provider's continuable capability
+   * (validated at mount), so the child is a local session the parent can later
+   * steer with send_message (FR-5.3).
    */
   backgroundMode?: 'one-shot' | 'continuable';
 

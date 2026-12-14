@@ -15,7 +15,7 @@
  *
  * Background modes (0.2.x startActivation seam): 'one-shot' defaults calls to
  * foreground (delivery 'caller'); 'continuable' defaults them to background
- * (delivery 'parent') and requires the transport provider's prepareContinuable
+ * (delivery 'parent') and requires the transport provider's continuable
  * capability, which is validated at mount time (mirrors dsh-tool-subagent).
  */
 import type { Context } from '@deepseek-ai/cordis';
@@ -476,7 +476,7 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
     if (typeof config.maxDepth === 'number' && !provider.capabilities.depthLimit) {
       throw new Error('subagent-director: provider "' + provider.name + '" cannot enforce maxDepth (no depthLimit capability) — set maxDepth: \'provider-managed\'');
     }
-    if (backgroundMode === 'continuable' && provider.prepareContinuable === undefined) {
+    if (backgroundMode === 'continuable' && provider.continuable !== true) {
       throw new Error('subagent-director: provider "' + provider.name + '" does not support backgroundMode: continuable — switch the subagent provider or use backgroundMode: "one-shot"');
     }
     ctx.logger.info(

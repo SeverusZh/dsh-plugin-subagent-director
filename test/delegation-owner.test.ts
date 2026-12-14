@@ -63,7 +63,7 @@ describe('delegation background owner (issue #10, 0.2.x startActivation)', () =>
       name: 'spawn',
       capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
       inheritsParentContext: false,
-      // No prepareContinuable → one-shot external child → 'background' kind.
+      // Not continuable → one-shot external child → 'background' kind.
     };
 
     const tool = createDelegationTool({
@@ -95,7 +95,7 @@ describe('delegation background owner (issue #10, 0.2.x startActivation)', () =>
     expect(activations[0].signal).toBe(exec.signal);
   });
 
-  it('tracks the activation receipt when the provider supports prepareContinuable', async () => {
+  it('tracks the activation receipt when the provider is continuable', async () => {
     const dispose = vi.fn(async () => {});
     const ctx = {
       get: () => undefined,
@@ -114,7 +114,7 @@ describe('delegation background owner (issue #10, 0.2.x startActivation)', () =>
       name: 'spawn',
       capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
       inheritsParentContext: false,
-      prepareContinuable: async () => ({}),
+      continuable: true,
     };
 
     const tool = createDelegationTool({
