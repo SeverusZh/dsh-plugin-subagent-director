@@ -3,7 +3,7 @@
  * host-only projection fold, and the reader used by the card prompt section.
  */
 import { describe, expect, it } from 'vitest';
-import { Session, SessionId } from '@deepseek-ai/dsh-session';
+import type { Session } from '@deepseek-ai/dsh-session';
 import {
   CARD_RECEIPT_PROJECTION_KEY,
   CARD_RECEIPT_RECORD_TYPE,
@@ -12,6 +12,7 @@ import {
   writeCardReceipt,
   type CardReceipt,
 } from '../src/card-receipt.js';
+import { createTestSession } from './session-fixture.js';
 
 const receipt: CardReceipt = {
   version: 1,
@@ -23,7 +24,7 @@ const receipt: CardReceipt = {
 };
 
 function sessionOf(id: string): Session {
-  return Session.create(SessionId(id));
+  return createTestSession(id);
 }
 
 function eventOf(type: string, data: unknown): unknown {
@@ -65,7 +66,7 @@ describe('card receipt record', () => {
   it('appends exactly one plugin record to the child log', () => {
     const session = sessionOf('child-1');
     expect(writeCardReceipt(session, receipt)).toEqual({ ok: true });
-    const log = (session as unknown as { surface: { log: readonly { type: string; data: unknown }[] } }).surface.log;
+    const log = session.snapshotEvents();
     expect(log.filter((event) => event.type === CARD_RECEIPT_RECORD_TYPE)).toHaveLength(1);
     expect(log[0]?.data).toMatchObject({ cardId: 'alpha', systemPrompt: 'ALPHA ROLE' });
   });

@@ -276,19 +276,15 @@ The first two are **two separate namespaces**; do not confuse them when configur
 
 ## 🧩 兼容性 / Compatibility
 
-Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.2.3-alpha.3"`**, and `@deepseek-ai/dsh-tools` is likewise `>=0.2.3-alpha.3`:
+Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.3.0-rc.1"`**, all `@deepseek-ai/dsh-*` peers are `>=0.3.0-rc.1`, and only DSH 0.3.0-rc.1+ is supported:
 
 | DSH version | Status |
 | --- | --- |
-| 0.2.2-rc.5 | ✅ compatibility claim (0.8.0 baseline; not re-verified on this runtime) |
-| 0.2.3-alpha.3 | ✅ typecheck / 538 tests / build / real headless layered and legacy comparison |
-| 0.3.0-rc.1 | ✅ rc.1 typecheck / 538 tests / build / rc.1 module load |
+| 0.3.0-rc.1 | ✅ npm ci / typecheck / 538 tests / build / rc.1 module load |
 
 > Only versions that were **actually run** are listed; untested versions are omitted.
 
-The 0.3.0-rc.1 row was verified with that version's `@deepseek-ai/dsh-subagent` types and runtime module, not a real rc.1 profile.
-
-v0.7.0 targets DSH **0.2.2-rc.2+** and fixes the delegation crash caused by the 0.2.2 flat activation spec and the broken close path after `drainChildren` removal. **Breaking**: DSH 0.2.1-rc.x / 0.2.2-rc.1 users should stay on plugin **0.6.0**.
+The 0.3.0-rc.1 row was verified with that version's types and runtime module, not a real rc.1 profile. DSH 0.2.x (including 0.2.3-alpha.3) is no longer supported; stay on **0.10.1**.
 
 ## 🛠️ 开发 / Develop
 

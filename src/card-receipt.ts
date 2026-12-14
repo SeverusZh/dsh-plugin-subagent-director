@@ -7,12 +7,12 @@
  * card prompt section a session-owned fact instead of a disposable binding.
  * A host-only projection folds the log into the current receipt.
  *
- * The session package's experimental record helpers are probed at call time:
- * a host that removes them leaves the rest of the plugin loadable, and the
- * receipt simply degrades to the binding and committed-text fallbacks.
+ * The session-store package exports the experimental record helpers; the
+ * receipt degrades to the binding and committed-text fallbacks only when a
+ * projection registry is absent.
  */
 import type { Context } from '@deepseek-ai/cordis';
-import * as sessionModule from '@deepseek-ai/dsh-session';
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
 import { z } from 'zod';
 
@@ -41,6 +41,12 @@ export const CardReceiptSchema = z.object({
 /** Inferred receipt shape. */
 export type CardReceipt = z.infer<typeof CardReceiptSchema>;
 
+declare module '@deepseek-ai/dsh-session' {
+  interface PluginRecordMap {
+    'plugin:subagent-director/card-prompt': CardReceipt;
+  }
+}
+
 /** Outcome of one receipt write, with a reason for the caller's warning. */
 export interface CardReceiptWriteResult {
   readonly ok: boolean;
@@ -67,19 +73,6 @@ interface ProjectionRegistryLike {
   }): unknown;
 }
 
-type AppendPluginRecordFn = (session: Session, type: string, data: CardReceipt) => unknown;
-type PluginRecordOfFn = (event: SessionEvent) => { readonly type: string; readonly data: unknown } | undefined;
-
-function appendPluginRecordApi(): AppendPluginRecordFn | undefined {
-  const candidate = (sessionModule as unknown as Record<string, unknown>).appendPluginRecord;
-  return typeof candidate === 'function' ? (candidate as AppendPluginRecordFn) : undefined;
-}
-
-function pluginRecordOfApi(): PluginRecordOfFn | undefined {
-  const candidate = (sessionModule as unknown as Record<string, unknown>).pluginRecordOf;
-  return typeof candidate === 'function' ? (candidate as PluginRecordOfFn) : undefined;
-}
-
 /**
  * Append the card receipt to the child's log.
  * @param session - child session that receives the record.
@@ -87,16 +80,12 @@ function pluginRecordOfApi(): PluginRecordOfFn | undefined {
  * @returns success or the reason the caller should warn about.
  */
 export function writeCardReceipt(session: Session, receipt: CardReceipt): CardReceiptWriteResult {
-  const append = appendPluginRecordApi();
-  if (append === undefined) {
-    return { ok: false, reason: 'the host session package does not export appendPluginRecord' };
-  }
   const parsed = CardReceiptSchema.safeParse(receipt);
   if (!parsed.success) {
     return { ok: false, reason: 'the card receipt failed schema validation' };
   }
   try {
-    append(session, CARD_RECEIPT_RECORD_TYPE, parsed.data);
+    appendPluginRecord(session, CARD_RECEIPT_RECORD_TYPE, parsed.data);
     return { ok: true };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -133,9 +122,7 @@ export function registerCardReceiptProjection(
       stateSchema: z.union([CardReceiptSchema, z.null()]),
       init: () => null,
       apply: (state: CardReceipt | null, event: SessionEvent): CardReceipt | null => {
-        const recordOf = pluginRecordOfApi();
-        if (recordOf === undefined) return state;
-        const record = recordOf(event);
+        const record = pluginRecordOf(event);
         if (record === undefined || record.type !== CARD_RECEIPT_RECORD_TYPE) return state;
         const parsed = CardReceiptSchema.safeParse(record.data);
         return parsed.success ? parsed.data : state;

@@ -16,7 +16,8 @@ import Storage from '@deepseek-ai/dsh-storage';
 import { apply as applyJson, Config as JsonConfig, inject as jsonInject, name as jsonName } from '@deepseek-ai/dsh-storage-json';
 import { apply as applyDomain, Config as DomainConfig, inject as domainInject, name as domainName } from '@deepseek-ai/dsh-storage-domain';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session';
+import { SessionId } from '@deepseek-ai/dsh-session';
+import type { Session } from '@deepseek-ai/dsh-session';
 import { name as pluginName, inject as pluginInject, apply, Config } from '../src/index.js';
 import type { CardService } from '../src/card-store.js';
 import { CARD_PROMPT_SECTION_NAME } from '../src/card-prompt.js';
@@ -26,6 +27,7 @@ import {
   COMPACT_CARDS_MAX_CHARS,
 } from '../src/guidance.js';
 import { CARD_RECEIPT_RECORD_TYPE } from '../src/card-receipt.js';
+import { createTestSession } from './session-fixture.js';
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
 
@@ -49,27 +51,16 @@ let systemPrompt: {
 const directorContexts = new WeakSet<object>();
 
 function rootSession(id: string) {
-  const header = {
-    version: SESSION_FORMAT_VERSION,
-    id: SessionId(id),
-    createdAt: 1,
-    isSeeded: false,
-  };
-  return Session.create(SessionId(id), undefined, header, 0);
+  return createTestSession(id);
 }
 
 function childSession(id: string) {
-  const header = {
-    version: SESSION_FORMAT_VERSION,
-    id: SessionId(id),
-    createdAt: 1,
-    isSeeded: false,
-    origin: 'subagent' as const,
+  return createTestSession(id, {
+    origin: 'subagent',
     delegationDepth: 1,
     agentPreset: 'standard',
     parentSession: SessionId('parent'),
-  };
-  return Session.create(SessionId(id), undefined, header, 0);
+  });
 }
 
 function agentOf(session: Session, tools: readonly string[], director = false) {
@@ -87,8 +78,8 @@ function sectionText(assembly: AssemblyLike, name: string): string {
 function commit(session: Session, assembly: AssemblyLike): void {
   for (const update of assembly.systemUpdates(false)) {
     (session as unknown as {
-      append(type: string, data: unknown, intent: unknown): unknown;
-    }).append('system/message', { turn: 1, step: 1, message: update.message }, update.intent);
+      append(inputs: readonly unknown[]): unknown;
+    }).append([['system/message', { turn: 1, step: 1, message: update.message }, update.intent]]);
   }
 }
 
@@ -111,9 +102,9 @@ beforeAll(async () => {
       init(header: unknown, inherited: number): unknown;
       apply(state: unknown, event: unknown): unknown;
     }) => ({
-      stateOf: (session: Session & { surface: { log: readonly unknown[] } }) => {
+      stateOf: (session: Session) => {
         let state = definition.init(session.header, 0);
-        for (const event of session.surface.log) state = definition.apply(state, event);
+        for (const event of session.snapshotEvents()) state = definition.apply(state, event);
         return state;
       },
     }),
@@ -277,7 +268,7 @@ describe('layered prompt injection on the real host registry', () => {
     expect(derived).toContain('ALPHA ROLE');
     expect(derived).not.toContain('no longer apply');
 
-    const log = (session as unknown as { surface: { log: readonly { type: string }[] } }).surface.log;
+    const log = session.snapshotEvents();
     expect(log.some((event) => event.type === CARD_RECEIPT_RECORD_TYPE)).toBe(true);
   });
 });

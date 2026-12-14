@@ -15,9 +15,9 @@ import Storage from '@deepseek-ai/dsh-storage';
 import { apply as applyJson, Config as JsonConfig, inject as jsonInject, name as jsonName } from '@deepseek-ai/dsh-storage-json';
 import { apply as applyDomain, Config as DomainConfig, inject as domainInject, name as domainName } from '@deepseek-ai/dsh-storage-domain';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
-import { Session, SessionId } from '@deepseek-ai/dsh-session';
 import { name as pluginName, inject as pluginInject, apply, Config } from '../src/index.js';
 import type { CardService } from '../src/card-store.js';
+import { createTestSession } from './session-fixture.js';
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
 
@@ -97,13 +97,13 @@ describe('real host integration probe', () => {
       assemble(context: { session?: unknown }): Promise<{ sections: Array<{ name: string; text: string }> }>;
     };
     expect(cards.bindingText('child-probe')).toContain('REAL SYSTEM PROMPT');
-    const assembly = await systemPrompt.assemble({ session: Session.create(SessionId('child-probe')) });
+    const assembly = await systemPrompt.assemble({ session: createTestSession('child-probe') });
     const section = assembly.sections.find((entry) => entry.name === 'subagent-director:character-card');
     expect(section).toBeDefined();
     expect(section?.text).toContain('REAL SYSTEM PROMPT {{literal}}');
     expect(section?.text).toContain('REAL PERSONA');
 
-    const other = await systemPrompt.assemble({ session: Session.create(SessionId('other-child')) });
+    const other = await systemPrompt.assemble({ session: createTestSession('other-child') });
     expect(other.sections.find((entry) => entry.name === 'subagent-director:character-card')?.text ?? '').toBe('');
   });
 });
