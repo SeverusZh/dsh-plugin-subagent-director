@@ -53,7 +53,7 @@ describe('bridge + main entry integration', () => {
       name: 'spawn',
       capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
       inheritsParentContext: false,
-      prepareContinuable: async () => ({}),
+      continuable: true,
     };
     ctx.provide('storageDomain', memory.facility as never);
     ctx.provide('tools', { register: () => () => {}, include: () => () => {} });

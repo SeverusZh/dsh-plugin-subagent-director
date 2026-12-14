@@ -127,7 +127,7 @@ beforeAll(async () => {
     name: 'spawn',
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
     inheritsParentContext: false,
-    prepareContinuable: async () => ({}),
+    continuable: true,
   };
   ctx.provide('tools', { register: () => () => {}, include: () => () => {} });
   ctx.provide('subagents', {

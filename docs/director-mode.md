@@ -41,7 +41,7 @@ Director Mode 是 0.8.5 引入的 Agent Preset。它不是命令，也不是工�
   本会话投递结算通知；
 - 主代理依赖结算通知整合结果，需要推进子代理时用 `send_message`，需要让出等待时调用
   `wait_agent`；不轮询、不阻塞等待；
-- 传输不保留子会话（无 `prepareContinuable`）或实例关闭后台执行（`enableRunInBackground:
+- 传输不是 continuable 提供方（不保留子会话）或实例关闭后台执行（`enableRunInBackground:
   false`）时，Director 作用域的调用降级为前台等待，结果直接在工具返回中给出，并记入委派日志；
 - 全局 `backgroundMode` 仍保持 `one-shot` 默认值；Director 的后台默认值来自 agent scope
   内的 shadow 工具，不影响其他预设。

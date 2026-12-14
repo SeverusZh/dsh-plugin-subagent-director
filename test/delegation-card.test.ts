@@ -41,7 +41,7 @@ function harness(options: {
       depthLimit: false,
     },
     inheritsParentContext: providerName === 'fork',
-    ...(options.continuable === true ? { prepareContinuable: async () => ({}) } : {}),
+    ...(options.continuable === true || providerName === 'spawn' || providerName === 'fork' ? { continuable: true } : {}),
   };
   const activation = (spec: { childId?: string }) => ({
     childId: spec.childId ?? 'generated-child',
@@ -96,7 +96,7 @@ function harness(options: {
           name: 'spawn',
           capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
           inheritsParentContext: false,
-          prepareContinuable: async () => ({}),
+          continuable: true,
         };
       },
     },
@@ -339,7 +339,7 @@ describe('character-card delegation', () => {
         name: 'spawn',
         capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: false },
         inheritsParentContext: false,
-        prepareContinuable: async () => ({}),
+        continuable: true,
       } as never,
       getSettings: () => h.cards.settingsWithCards(legacy, { includeBuiltIn: true }),
       cards: h.cards,
@@ -381,7 +381,7 @@ describe('character-card delegation', () => {
         name: 'spawn',
         capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: false },
         inheritsParentContext: false,
-        prepareContinuable: async () => ({}),
+        continuable: true,
       } as never,
       getSettings: () => ({}),
       cards: offline,
@@ -496,7 +496,7 @@ describe('character-card storage readiness', () => {
           depthLimit: false,
         },
         inheritsParentContext: false,
-        prepareContinuable: async () => ({}),
+        continuable: true,
       } as never,
       getSettings: () => ({}),
       cards: offline,
@@ -622,7 +622,7 @@ describe('Director notification-driven delegation', () => {
   });
 
   it('degrades a Director-plane call to a foreground wait when the transport cannot keep the child', async () => {
-    const h = harness({ continuable: false, forceContinuable: true });
+    const h = harness({ providerName: 'acp', continuable: false, forceContinuable: true });
     await h.cards.ready();
     await h.cards.put({ id: 'reviewer', name: 'Reviewer', delegationGuidance: 'Review.' }, { create: true });
     const result = await (h.tool as { execute: (args: unknown, exec: unknown) => Promise<unknown> }).execute(

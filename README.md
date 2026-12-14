@@ -262,8 +262,11 @@ DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines
 | DSH 版本 | 状态 |
 | --- | --- |
 | 0.2.3-alpha.3 | ✅ typecheck / 538 测试 / 构建 / 真实 headless 实例 layered 与 legacy 对照 |
+| 0.3.0-rc.1 | ✅ rc.1 类型 typecheck / 538 测试 / 构建 / rc.1 模块加载 |
 
 > 只列出**实际跑过**的版本；未实测的不列。
+
+0.3.0-rc.1 一行使用该版本的 `@deepseek-ai/dsh-subagent` 类型与运行时模块验证，未启动真实 rc.1 profile。
 
 v0.9.2 起实现与声明都以 DSH **0.2.3-alpha.3** 为下限；0.9.1 的声明仍允许 0.2.2-rc.2，但代码已使用 alpha.3 的 `AgentToolRegistry` / `getAll()`，该组合不受支持。0.2.2-rc.2 ~ 0.2.3-alpha.2 请停留在 **0.9.0**。
 
