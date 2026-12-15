@@ -17,7 +17,7 @@
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **最新发布 0.11.1**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.1) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.0** · [更新说明](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -262,17 +262,18 @@ DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines
 
 | DSH 版本 | 状态 |
 | --- | --- |
-| 0.3.0-rc.1 | ✅ npm ci / typecheck / 538 测试 / 构建 / rc.1 模块加载 |
+| 0.3.0-rc.1 | ✅ 使用锁定依赖验证类型、测试、构建和模块加载 |
+| 0.3.0-rc.2 | ✅ 隔离宿主加载官方 Codex 和 Claude Code 提供方，验证工具可见性、提示词及委派路由 |
 
 > 只列出**实际跑过**的版本；未实测的不列。
 
-0.3.0-rc.1 一行使用该版本的类型与运行时模块验证，未启动真实 rc.1 profile。DSH 0.2.x（含 0.2.3-alpha.3）已不再支持，请停留在 **0.10.1**。
+rc.1 使用该版本的类型与运行时模块，未启动独立 profile。rc.2 的委派验证使用模拟执行管理器，未向外部模型发送请求。DSH 0.2.x 用户请停留在 **0.10.1**。
 
 ## 🛠️ 开发 / Develop
 
 ```bash
-npm install
-npm test          # vitest（538 用例）
+npm ci
+npm test          # vitest
 npm run typecheck
 npm run build     # host(tsc) + client(rolldown bundle)
 ```

@@ -8,7 +8,7 @@ Thank you for your interest in contributing to this project!
 
 ## Before you start
 
-- **Environment**: Node.js **>= 20** (CI uses 22)
+- Local development requires Node.js **>= 22.19.0**. CI uses Node.js 22.
 - **Package manager**: **npm** (the repo ships a `package-lock.json`) — do not mix in another package manager (it changes dependency resolution and the lockfile).
 - **Clone and install**:
 
@@ -25,7 +25,7 @@ Thank you for your interest in contributing to this project!
 | Command | Purpose |
 | --- | --- |
 | `npm run typecheck` | Type check (`tsc --noEmit`) |
-| `npm test` | Unit tests (vitest, 20 files) |
+| `npm test` | Run the Vitest suite |
 | `npm run build` | Build host + client artifacts into `lib/` |
 
 ### Layout
@@ -71,8 +71,7 @@ operator they may grant an exact-version exemption with `dsh plugin allow-versio
 
 ### How to write the range
 
-Use an **open-ended `>=<lowest verified version>`** (currently `>=0.1.7-rc.1`)
-rather than `^0.x`:
+Use an **open-ended `>=<lowest verified version>`** range. The current minimum is `>=0.3.0-rc.1`.
 
 - `^0.1.7-rc.1` only covers `0.1.x` in semver, so every host minor bump (e.g.
   0.2.0) re-opens the gate;
@@ -132,4 +131,3 @@ Widening this range is a **public commitment** and must be backed by real testin
 
 This project is released under the **MIT** license. By contributing you agree to
 publish your changes under the same license.
-

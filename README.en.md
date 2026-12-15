@@ -17,7 +17,7 @@
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **Latest release 0.11.1**: [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.1) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.0** · [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -286,17 +286,18 @@ Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declar
 
 | DSH version | Status |
 | --- | --- |
-| 0.3.0-rc.1 | ✅ npm ci / typecheck / 538 tests / build / rc.1 module load |
+| 0.3.0-rc.1 | ✅ Type checks, tests, build and module loading with the locked dependencies |
+| 0.3.0-rc.2 | ✅ An isolated host loaded the official Codex and Claude Code providers and checked tool visibility, prompt assembly and delegation routing |
 
 > Only versions that were **actually run** are listed; untested versions are omitted.
 
-The 0.3.0-rc.1 row was verified with that version's types and runtime module, not a real rc.1 profile. DSH 0.2.x (including 0.2.3-alpha.3) is no longer supported; stay on **0.10.1**.
+The rc.1 checks used its types and runtime modules without starting a separate profile. The rc.2 probe used a test execution manager and sent no requests to external models. DSH 0.2.x users should stay on **0.10.1**.
 
 ## 🛠️ 开发 / Develop
 
 ```bash
-npm install
-npm test          # vitest (538 tests)
+npm ci
+npm test          # vitest
 npm run typecheck
 npm run build     # host(tsc) + client(rolldown bundle)
 ```
