@@ -2,6 +2,20 @@
 
 本项目的所有显著变更都会记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.11.1 - 2026-12-15
+
+### 修复
+
+- **恢复 Director 会话时保留 Team 任务板工具** — 恢复已启用 Agent Teams 的 Director 会话时，
+  `team_task_create`、`team_task_get`、`team_task_list`、`team_task_update` 曾因 allow 列表按
+  工具当前是否对该 Agent 可见进行过滤，在 Team 提供方完成工具注册前被短暂移出，直到下一次
+  `tools/change` 重算才恢复。现在 allow 只按 inherited 目录过滤，已注册的 Team 工具在尚未对
+  该 Agent 可见时仍保留在允许列表；未注册的 Team 工具不会进入 allow，收窄照常生效。
+- **回归测试** — 新增 `test/director-team-restore.test.ts`，包含 3 个用例，覆盖恢复会话后
+  Team 工具保持允许、Team 未注册时不进入 allow 且收窄仍安装、工具尚未 set 到 Agent 时保持
+  隐藏。验证：`npm run typecheck`、`npm test`、`npm run build` 均通过；测试为 46 个测试文件，
+  541 项通过、1 项跳过。
+
 ## 0.11.0 - 2026-12-14
 
 ### 变更

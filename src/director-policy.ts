@@ -22,6 +22,10 @@ export const DIRECTOR_POLICY_ORDER = 55;
  * Narrow the inherited global tools for one Director agent to the orchestration
  * allowlist. The preset already omits work tools; this covers host compositions
  * that mount their own tools and hides dynamically registered MCP tools.
+ *
+ * The allowlist follows the inherited catalog rather than the Agent's current
+ * view: providers such as Agent Teams add their tools to an Agent after this
+ * narrowing, so a known inherited name must stay allowed until that set arrives.
  * @param agent - live Director agent whose inherited tool set is narrowed.
  * @param delegationTool - configured model-facing delegation tool name.
  * @returns the restriction disposer, or undefined when the allowlist is empty.
@@ -60,9 +64,11 @@ export function restrictDirectorWorkTools(
     }
   }
   const visible = new Set(tools.getAll(scope).filter(isRegistryTool).map((definition) => definition.name));
-  const allow = directorAllowedNames(delegationTool).filter(
-    (name) => visible.has(name) && inherited.has(name),
-  );
+  // Keep every allowlisted name the inherited catalog knows, even when the Agent
+  // has not received it yet: per-Agent providers add their tools after this
+  // restriction and do not emit tools/change. An unregistered name is absent
+  // from `inherited`, so restrict() never receives an unknown allow name.
+  const allow = directorAllowedNames(delegationTool).filter((name) => inherited.has(name));
   if (allow.length === 0) {
     const allowed = new Set(directorAllowedNames(delegationTool));
     const deny = [...visible].filter((name) => inherited.has(name) && !allowed.has(name));
