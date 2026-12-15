@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Subagent Director",
-    "description": "Character cards for role-bound subagents plus Director Mode, an orchestration-only Agent Preset with card-bound delegation and Agent Teams by default."
+    "description": "Director Mode coordinates character cards and available Codex and Claude Code subagents, with Agent Teams enabled by default."
   }
 }

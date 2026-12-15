@@ -40,7 +40,8 @@ import {
 import { DIRECTOR_PRESET_ID, isDirectorAgent } from './director.js';
 import { registerDirectorPreset } from './director-preset.js';
 import { applyDirectorPolicy, restrictDirectorWorkTools } from './director-policy.js';
-import { applyDirectorToolGuard } from './director-guard.js';
+import { applyDirectorToolGuard, directorAllowedNames } from './director-guard.js';
+import { DEFAULT_DIRECTOR_NATIVE_TOOLS, isDelegationDefinition } from './director-native.js';
 import { isTeamEnabled, shouldEnableDirectorTeam } from './director-team.js';
 import { CARD_CREATE_TOOL_NAME, createCardCreateTool } from './card-tool.js';
 import { CARD_UPDATE_TOOL_NAME, createCardUpdateTool } from './card-update-tool.js';
@@ -406,8 +407,9 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   registerDirectorPreset(ctx);
   applyDirectorPolicy(ctx, (agent) => isDirectorAgent(ctx, agent), toolName, {
     team: (agent) => isTeamEnabled(ctx, agent),
+    nativeTools: config.directorNativeTools,
   });
-  applyDirectorToolGuard(ctx, (agent) => isDirectorAgent(ctx, agent), toolName);
+  applyDirectorToolGuard(ctx, (agent) => isDirectorAgent(ctx, agent), toolName, config.directorNativeTools);
   const cardToolNames = [
     CARD_CREATE_TOOL_NAME,
     CARD_SEARCH_TOOL_NAME,
@@ -470,7 +472,8 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   let refreshDirectorShadows: () => void = () => {};
   let refreshDirectorRestrictions: () => void = () => {};
   let refreshingRestrictions = false;
-  let restrictionRefreshScheduled = false;
+  let restrictionRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let directorLifecycleDisposed = false;
 
   const mount = (provider: SubagentProvider) => {
     if (typeof config.maxDepth === 'number' && !provider.capabilities.depthLimit) {
@@ -542,6 +545,7 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
     dispose?.();
   };
   const syncDirectorAgent = (agent: Agent, director: boolean): void => {
+    if (directorLifecycleDisposed) return;
     const id = String(agent.id);
     if (!director) {
       cardTools.set(agent, []);
@@ -552,7 +556,7 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
     cardTools.set(agent, cardToolNames);
     if (!restrictions.has(id)) {
       try {
-        const dispose = restrictDirectorWorkTools(agent, toolName);
+        const dispose = restrictDirectorWorkTools(agent, toolName, config.directorNativeTools);
         if (dispose !== undefined) restrictions.set(id, dispose);
         else {
           ctx.logger.warn(
@@ -616,36 +620,54 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
     if (agents?.get !== undefined && agents.get(String(agent.id)) !== agent) return false;
     return isDirectorAgent(ctx, agent);
   };
+  const nativeNames = new Set(config.directorNativeTools ?? DEFAULT_DIRECTOR_NATIVE_TOOLS);
+  const trackedNames = new Set(directorAllowedNames(toolName, nativeNames));
+  const hostCatalog = () => {
+    const entries = new Map<string, unknown>();
+    try {
+      for (const tool of ctx.tools.getAll()) {
+        if (!trackedNames.has(tool.name)) continue;
+        const native = nativeNames.has(tool.name) && isDelegationDefinition(tool);
+        entries.set(tool.name, native ? tool : true);
+      }
+    } catch {
+      return undefined;
+    }
+    return entries;
+  };
   refreshDirectorRestrictions = (): void => {
-    if (refreshingRestrictions) return;
+    if (directorLifecycleDisposed || refreshingRestrictions) return;
     const agents = ctx.get('agents') as { list?: () => Agent[] } | undefined;
     if (agents?.list === undefined) return;
+    // Scoped restriction events leave the global catalog intact. Other synchronous
+    // listeners can register a Host tool while a Director is being narrowed.
     refreshingRestrictions = true;
     try {
-      for (const live of agents.list()) {
-        if (!isDirectorAgent(ctx, live)) continue;
+      const directors = agents.list().filter((live) => isDirectorAgent(ctx, live));
+      if (!directors.length) return;
+      const before = hostCatalog();
+      for (const live of directors) {
         liftRestriction(String(live.id));
         syncDirectorAgent(live, true);
       }
+      const after = hostCatalog();
+      if (after && (!before || before.size !== after.size || [...after].some(([key, value]) => before.get(key) !== value))) {
+        scheduleDirectorRefresh();
+      }
     } finally {
-      // Own lift/restrict calls emit tools/change synchronously; ignore them
-      // until the next macrotask so the observer cannot loop on itself.
-      setTimeout(() => {
-        refreshingRestrictions = false;
-      }, 0);
+      refreshingRestrictions = false;
     }
   };
   const scheduleDirectorRefresh = (): void => {
-    if (refreshingRestrictions || restrictionRefreshScheduled) return;
-    restrictionRefreshScheduled = true;
-    setTimeout(() => {
-      restrictionRefreshScheduled = false;
+    if (directorLifecycleDisposed || restrictionRefreshTimer !== undefined) return;
+    restrictionRefreshTimer = setTimeout(() => {
+      restrictionRefreshTimer = undefined;
       refreshDirectorRestrictions();
     }, 0);
   };
   (ctx as unknown as { on(event: 'tools/change', listener: () => void): () => void }).on(
     'tools/change',
-    scheduleDirectorRefresh,
+    () => { if (!refreshingRestrictions) scheduleDirectorRefresh(); },
   );
   // The Team tool provider adds per-agent tools without emitting tools/change,
   // so the Director allow-list is also recomputed from the logged mode change.
@@ -688,6 +710,11 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   });
   ctx.effect(
     () => () => {
+      directorLifecycleDisposed = true;
+      if (restrictionRefreshTimer !== undefined) {
+        clearTimeout(restrictionRefreshTimer);
+        restrictionRefreshTimer = undefined;
+      }
       for (const id of [...shadows.keys()]) disposeShadow(id);
       for (const id of [...restrictions.keys()]) liftRestriction(id);
     },

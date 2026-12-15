@@ -31,6 +31,24 @@ describe('Director contract section', () => {
     expect(off).not.toContain('team_task_');
   });
 
+  it('reserves reassignment for the lead and separates external notifications from card messages', () => {
+    const lead = renderDirectorPolicy('dispatch_role', {
+      team: true,
+      timeline: true,
+      nativeTools: ['subagent_codex', 'subagent_claude_code'],
+    });
+    expect(lead).toContain('Keep one-shot tasks assigned to the lead');
+    expect(lead).toContain('end the turn without a final report');
+    expect(lead).toContain('Never send_message or close_subagent');
+    expect(lead).toContain('Default to dispatch_role');
+    expect(lead).toContain('timeline_pull');
+    const member = renderDirectorPolicy('dispatch_role', { team: true, teamMember: true });
+    expect(member).toContain('ask the lead to reassign');
+    expect(member).not.toContain('As team lead');
+    expect(member).not.toContain('one-shot');
+    expect(member).not.toContain('end the turn');
+  });
+
   it('renders only for Director agents', () => {
     const sections: Array<{ name: string; text: (context: { agent?: { id: string } } | undefined) => string }> = [];
     const ctx = {

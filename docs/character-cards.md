@@ -10,7 +10,8 @@
 - 文件内容为存储域包装：`{ "version": 1, "record": <角色卡> }`；该 version 是存储域记录版本，与导出格式 version 2 独立；
 - 默认卡 id：同一域的 global 槽位，不写入插件公共配置；
 - 使用统计：`<storage-root>/subagent_director/usage/<id>.json`，每个文件为 `{ "version": 1, "record": { "uses": 1, "lastUsedAt": "..." } }`；该 version 同样是存储域记录版本；
-- 旧版 `roles` / `defaultRole`：仅作为迁移来源保留；迁移后可从配置中清除。Director Mode 的委派只接受角色卡，旧 `roles` 需先迁移。
+- 旧版 `roles` / `defaultRole` 仅作为迁移来源保留。Director Mode 中 `subagent_role` 只接受角色卡，旧 `roles` 需先迁移。
+- 根导演直接调用 [Codex 或 Claude Code](director-mode.md#官方外部子代理) 时，外部任务没有角色卡绑定、提示词快照或卡片使用统计。
 
 ## 字段
 

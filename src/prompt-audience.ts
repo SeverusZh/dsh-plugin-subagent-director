@@ -58,24 +58,12 @@ export interface AudienceOptions {
   readonly probeTools?: (agent?: Agent) => readonly string[] | undefined;
 }
 
-interface SessionHeaderLike {
-  readonly origin?: 'subagent' | 'side';
-  readonly delegationDepth?: number;
-  readonly parentSession?: unknown;
-  readonly agentPreset?: string;
-}
-
-function headerOf(context: AudienceContextLike): SessionHeaderLike | undefined {
-  const session = context.session ?? context.agent?.session;
-  return session?.header as SessionHeaderLike | undefined;
-}
-
 /**
  * Classify one session from its header. `origin` is the documented product
  * classification; older logs without it fall back to delegation depth and then
  * to a worker preset with a recorded parent.
  */
-function audienceOf(header: SessionHeaderLike | undefined): SessionAudience {
+export function audienceOf(header: Session['header'] | undefined): SessionAudience {
   if (header?.origin === 'subagent') return 'subagent';
   if (header?.origin === 'side') return 'side';
   if ((header?.delegationDepth ?? 0) > 0) return 'subagent';
@@ -107,8 +95,8 @@ export function readAudienceFacts(
   options: AudienceOptions,
 ): AudienceFacts {
   const agent = context?.agent;
-  const header = context === undefined ? undefined : headerOf(context);
-  const audience = audienceOf(header);
+  const session = context?.session ?? agent?.session;
+  const audience = audienceOf(session?.header);
   const names = (options.probeTools ?? liveToolNames)(agent);
   const isDirector = options.isDirector?.(agent) === true;
   const prefix = options.cardToolPrefix ?? CARD_TOOL_PREFIX;
@@ -124,7 +112,6 @@ export function readAudienceFacts(
     hasCardManagementTool ||
     hasDelegationTool ||
     (catalogReadable && hiddenByProgramEntry && audience !== 'subagent');
-  const session = context?.session ?? agent?.session;
   return {
     isDirector,
     audience,

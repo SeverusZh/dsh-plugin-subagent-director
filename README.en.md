@@ -10,7 +10,7 @@
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen?style=flat-square&logo=node.js)](package.json)
 [![GitHub release](https://img.shields.io/github/v/release/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 [![GitHub stars](https://img.shields.io/github/stars/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%2F%200.2.3--alpha.2-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 </div>
@@ -34,6 +34,7 @@
 - **Legacy role migration** — one action converts the old `roles` into cards while preserving the default role, persona, and model binding; legacy tool-set data is kept as a note;
 - **Weight and closed pool** — cards are weighted by successful delegations and idle time; cards idle too long, or used at most once and then idle for 30 days, leave the rendered prompt for the closed pool while explicit delegation by id still works; the default card, imported/migrated cards, and `neverClose` cards stay exempt;
 - **Card search** — Director Mode exposes `subagent_card_search` and `subagent_card_get`, so the main agent searches, reuses, or restores an existing card before creating one;
+- **Director Mode** — The root Director can combine role-bound collaboration with independent one-shot tasks through the official Codex and Claude Code tools. Agent Teams is on by default.
 - **Four-layer fallback chain** — per-call args > card binding > plugin default > inherit from the parent agent (zero intrusion when unconfigured);
 - **Main-agent guidance** — the system prompt auto-injects the card list, so the main agent knows when to delegate to whom;
 - **Config UI** — a modern card library inside the plugin detail page (plugin list → dsh-plugin-subagent-director): search, state filters, weight/recent/name ordering, selection, card editor, import/export, and migration; each card shows in-use/closed-pool/disabled, its use count and last use, and a never-close switch; light and dark themes, and the settings panel no longer hosts this plugin's configuration;
@@ -202,15 +203,20 @@ tool. Select 「导演模式」 as the session preset to enter it. DSH does not 
 third-party preset metadata at runtime, so the declared Chinese label is shown in every
 locale.
 
-- The main agent keeps only orchestration tools: `subagent_role`, `subagent_card_search` /
-  `subagent_card_get` / `subagent_card_create` / `subagent_card_update`,
-  `close_subagent`, `list_agents` / `send_message` / `wait_agent`, `ask_user_question`,
-  and the Agent Teams task board; `session_send_message` is limited to cross-session
-  orchestration. A host-side allowlist narrows the tool catalog and rejects every other tool at execution,
-  including dynamically mounted MCP tools, so the main agent cannot use bash, file
-  read/write/search, skill, workflow, or built-in subagent tools.
-- Every subagent must be started through a character card: the agent-scope
-  `subagent_role` override makes `role` required in Director sessions. The main agent first
+- The main agent keeps card management, `close_subagent`, `list_agents`, `send_message`,
+  `wait_agent`, `ask_user_question`, `session_send_message` and the Agent Teams task board.
+  The tool catalog and execution guard block shell, file access, search, skills, workflows,
+  MCP tools, `subagent` and `subagent_fork`.
+- Enable the official Codex or Claude Code subagent bundle in DSH to let the root Director
+  delegate a bounded task through `subagent_codex` or `subagent_claude_code`. The optional
+  `subagent_codex_sol` and `subagent_codex_luna` instances are also recognized when registered.
+  Each call takes `description`, `prompt` and an optional `name`. It returns a name immediately
+  and sends the result in a completion notice. The provider controls the model and permissions.
+  There is no card injection or follow-up inbox. The lead tracks these tasks on the board.
+  Nested Directors keep using cards. Set `directorNativeTools: []` to disable one-shot routing,
+  or supply an exact list of trusted tool names to replace the defaults. Apply composition changes
+  on restart. [Director Mode guide](docs/director-mode.md) covers examples and configuration.
+- Card delegation requires `role` on `subagent_role` in Director sessions. The main agent first
   calls `subagent_card_search` (and `subagent_card_get` when full text is needed), reuses an
   existing card, or restores a closed-pool card through one successful delegation; only when
   no card matches does it call `subagent_card_create` and delegate to the returned id. It
@@ -238,7 +244,7 @@ locale.
   task-board tools.
 - The main agent must not take over a failed subagent's task. It retries with a corrected
   card or prompt, reassigns through the team, or reports the blocker with evidence.
-- Children run on the `standard` preset by default; a card may set `agentPreset` to
+- Card-bound children run on the `standard` preset by default; a card may set `agentPreset` to
   another worker preset. Director Mode uses the `spawn` transport by default (it supports
   independent Agent Presets); override it with `directorProvider`. `fork` inherits the
   parent composition and cannot run Director worker cards.

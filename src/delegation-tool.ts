@@ -509,7 +509,7 @@ export function createDelegationTool(options: {
       const requestedRole = typeof args.role === 'string' ? args.role.trim() : '';
       if (director && requestedRole.length === 0) {
         throw new Error(
-          `${ERROR_PREFIX} Director Mode requires a character card for every subagent. ` +
+          `${ERROR_PREFIX} Director Mode requires a character card for ${toolName}. ` +
             'Call subagent_card_create first when no existing card matches the task, then pass its id as role.',
         );
       }
@@ -567,7 +567,7 @@ export function createDelegationTool(options: {
         if (director && knownCard === undefined) {
           throw new Error(
             `${ERROR_PREFIX} character card "${requestedRole}" does not exist. ` +
-              'Director Mode only delegates to character cards; migrate any legacy role first, or create a card with subagent_card_create and use its id.',
+              `${toolName} only delegates to character cards in Director Mode. Migrate any legacy role first, or create a card with subagent_card_create and use its id.`,
           );
         }
       }

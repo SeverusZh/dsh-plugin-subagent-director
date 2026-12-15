@@ -10,6 +10,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope';
 
 import { directorAllowedNames } from './director-guard.js';
+import { nativeDelegations } from './director-native.js';
+import { audienceOf } from './prompt-audience.js';
 import { hasTimelinePlanning, renderTimelineDirective } from './timeline.js';
 
 /** Stable prompt section name. */
@@ -33,6 +35,7 @@ export const DIRECTOR_POLICY_ORDER = 55;
 export function restrictDirectorWorkTools(
   agent: Agent,
   delegationTool: string,
+  nativeTools?: readonly string[],
 ): (() => void) | undefined {
   const tools = agent.ctx.tools as unknown as {
     getAll(scope?: unknown): readonly { name: string }[];
@@ -68,9 +71,10 @@ export function restrictDirectorWorkTools(
   // has not received it yet: per-Agent providers add their tools after this
   // restriction and do not emit tools/change. An unregistered name is absent
   // from `inherited`, so restrict() never receives an unknown allow name.
-  const allow = directorAllowedNames(delegationTool).filter((name) => inherited.has(name));
+  const native = nativeDelegations(agent, delegationTool, nativeTools);
+  const allowed = new Set(directorAllowedNames(delegationTool, native.keys()));
+  const allow = [...allowed].filter((name) => inherited.has(name));
   if (allow.length === 0) {
-    const allowed = new Set(directorAllowedNames(delegationTool));
     const deny = [...visible].filter((name) => inherited.has(name) && !allowed.has(name));
     return deny.length === 0 ? undefined : tools.restrict({ deny });
   }
@@ -83,6 +87,10 @@ export interface DirectorPolicyOptions {
   timeline?: boolean;
   /** Whether Agent Teams is on for this session. */
   team?: boolean;
+  /** Whether this Director is a worker on the lead's board. */
+  teamMember?: boolean;
+  /** One-shot delegation tools visible to this root. */
+  nativeTools?: readonly string[];
 }
 
 /**
@@ -91,29 +99,47 @@ export interface DirectorPolicyOptions {
  * @param options - live capabilities that select conditional blocks.
  */
 export function renderDirectorPolicy(toolName: string, options: DirectorPolicyOptions = {}): string {
+  const native = options.nativeTools ?? [];
   const lines = [
     'Director Mode contract:',
-    '- You are an orchestration-only agent. You have no file, shell, search, skill, workflow, or built-in subagent tools. Never claim to have inspected or changed anything yourself.',
-    '- Every subagent must be started through a character card. The card guidance below states when each card is recommended and when it is not.',
-    '- Search before creating: call subagent_card_search to look for an existing match (pass includeClosed: true to include the closed pool), and subagent_card_get to read a candidate\'s full guidance. Reuse a card that fits; a closed-pool card returns to active after one successful delegation to its id. Repair wrong guidance or a stale child prompt with subagent_card_update instead of creating a near-duplicate; a card the user locked against main-agent edits rejects that call, so leave it unchanged and ask the user. Call subagent_card_create only when nothing matches, then call ' +
-      toolName +
-      ' with the returned id. Never call ' +
-      toolName +
-      ' with an invented id.',
-    "- Do not take over a failed subagent's task. Retry with a clearer card or prompt, reassign through Agent Teams, or report the blocker with the evidence gathered so far.",
-    '- Delegate in the background by default: omit run_in_background or set it to true unless your very next step needs that result. A background call returns the durable subagent id immediately and the runtime reports the outcome later, so keep working instead of blocking. When this instance cannot run background children, either because the transport cannot keep a child conversation or because background execution is disabled, the call waits and returns the result in its own response instead.',
-    '- A delegation that did run in the background reports back as a completion notice. Never poll for it and never re-check a running child with repeated calls; call wait_agent to yield until a notice, a message, or the user arrives, and call it again when it times out.',
-    '- Steer a child with send_message when its scope changed or it must act again; a message starts a later turn in the same child conversation.',
+    '- Plan, delegate and integrate results. Never do the work yourself or claim personal inspection. File, shell, search, skill, workflow, subagent and subagent_fork are unavailable.',
+    '- Honor explicit tool or model requests. Report an unavailable required route without silently switching.',
+    '- Give each write scope one owner. Run independent tasks together within available capacity. Serialize overlapping edits and have a separate worker verify integrated changes against the acceptance criteria.',
+    native.length === 0
+      ? `- Start every subagent through ${toolName} with a character card.`
+      : `- Default to ${toolName} with a character card for specialist roles, fixed prompts, presets and ongoing collaboration.`,
   ];
+  if (native.length > 0) {
+    const routes = native.map((name) => `${name} (${name.startsWith('subagent_codex') ? 'Codex' : 'Claude Code'})`);
+    lines.push(
+      `- Available one-shot tools include ${routes.join(', ')}. Call the exact tool directly for a bounded task such as an independent review. Supply description, a self-contained prompt and optionally a unique name. The host selects the model. Card bindings, role and run_in_background do not apply.`,
+      '- A one-shot call returns a name immediately. Collect its completion notice. Never send_message or close_subagent to it. For another pass, start a fresh call with the relevant findings and a new name. Check for partial edits before retrying.',
+    );
+  }
   lines.push(
-    options.team === true
-      ? '- Agent Teams is available in this session and is enabled. Track every delegated workstream on the shared task board: create one task per workstream with its acceptance criteria and write scopes, assign the owner named by list_agents, and complete it only after you verified the delivered evidence. A task-board change does not wake wait_agent, so use send_message when a teammate must act.'
-      : '- Agent Teams is off in this session. Do not call the team task tools; coordinate through background delegations, completion notices, send_message, and wait_agent instead.',
+    `- For ${toolName}, search with subagent_card_search (includeClosed: true) and check subagent_card_get. Reuse a match. A closed card returns to active after one successful delegation to its id. Repair stale guidance with subagent_card_update and respect user locks. Use subagent_card_create only when no card fits. Always pass a real card id as role.`,
+    `- Delegate in the background by default with ${toolName}. Omit run_in_background unless you need the result immediately. A continuable call returns a durable child id. Use send_message to steer or resume that child. If the transport cannot keep a conversation or background execution is disabled, the call waits and returns the result in its own response.`,
+    '- A background call reports back as a completion notice. Never poll for it. Continue independent work while workers run.',
+    native.length
+      ? '- When only waiting remains and one-shot work is pending, end the turn without a final report. A completion notice starts the next turn. Use wait_agent when waiting for messages from continuable teammates.'
+      : '- Yield with wait_agent while required results are outstanding.',
+    "- Do not take over a failed subagent's task. Retry with a clearer prompt within the requested route, reassign where authorized, or report the blocker and evidence.",
   );
+  if (options.team) {
+    lines.push(
+      '- Agent Teams is available. Track work, write scopes and acceptance criteria on the shared task board. Verify evidence before closing tasks. Board changes do not wake wait_agent. Use send_message when a teammate must act.',
+      options.teamMember
+        ? '- As a team member, claim eligible tasks and ask the lead to reassign work. Update only tasks you own.'
+        : '- As team lead, assign work only to yourself or a continuable teammate.' +
+          (native.length ? ' Keep one-shot tasks assigned to the lead and record the external worker name with the task.' : ''),
+    );
+  } else {
+    lines.push('- Agent Teams is off in this session. Coordinate through delegation results and completion notices.');
+  }
   if (options.timeline === true) lines.push(renderTimelineDirective());
   lines.push(
-    '- Every delegation prompt must be self-contained: goal, context, constraints, expected output, and acceptance criteria. Children do not see this conversation.',
-    '- Answer the user only after the delegated work settles: wait for the required completion notices, integrate the results, and state remaining gaps.',
+    '- Every delegation prompt must be self-contained. Include the goal, context, constraints, write scope, expected evidence and acceptance criteria. Children do not see this conversation.',
+    '- Collect all required results before answering. Integrate the evidence and state remaining gaps.',
   );
   return lines.join('\n');
 }
@@ -124,6 +150,8 @@ export interface DirectorPolicyProbes {
   timeline?: (agent: Agent | undefined) => boolean;
   /** Agent Teams enablement; defaults to off so the contract never claims an absent board. */
   team?: (agent: Agent | undefined) => boolean;
+  /** Configured candidates, filtered against the live catalog on each assembly. */
+  nativeTools?: readonly string[];
 }
 
 /**
@@ -165,6 +193,8 @@ export function applyDirectorPolicy(
             return renderDirectorPolicy(toolName, {
               timeline: timeline(agent) === true,
               team: team(agent) === true,
+              teamMember: audienceOf(agent?.session?.header) !== 'root',
+              nativeTools: [...nativeDelegations(agent, toolName, probes.nativeTools).keys()],
             });
           },
         }),
