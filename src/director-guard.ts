@@ -6,7 +6,9 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 
+import { isDelegationDefinition, nativeDelegations } from './director-native.js';
 import { TIMELINE_PLANNING_TOOLS } from './timeline.js';
 
 /** Global tools the Director main agent may call in addition to configured ones. */
@@ -29,19 +31,17 @@ export const DIRECTOR_ALLOWED_TOOLS = [
 ] as const;
 
 /** Names the Director tool catalog may keep for one configured delegation tool. */
-export function directorAllowedNames(delegationTool: string): string[] {
-  return [delegationTool, ...DIRECTOR_ALLOWED_TOOLS];
+export function directorAllowedNames(delegationTool: string, native: Iterable<string> = []): string[] {
+  return [delegationTool, ...DIRECTOR_ALLOWED_TOOLS, ...native];
 }
 
 /**
- * Whether a tool name stays available to the Director main agent.
+ * Static orchestration tools. Native delegation also needs the live definition.
  * @param name - model-facing tool name.
  * @param delegationTool - configured delegation tool name.
  */
 export function isDirectorAllowedTool(name: string, delegationTool: string): boolean {
-  if (name === delegationTool) return true;
-  if (name.startsWith('team_task_')) return true;
-  return (DIRECTOR_ALLOWED_TOOLS as readonly string[]).includes(name);
+  return name === delegationTool || (DIRECTOR_ALLOWED_TOOLS as readonly string[]).includes(name);
 }
 
 /**
@@ -55,9 +55,10 @@ export function applyDirectorToolGuard(
   ctx: Context,
   isDirector: (agent?: Agent) => boolean,
   delegationTool: string,
+  nativeTools?: readonly string[],
 ): void {
   const tools = ctx.tools as unknown as {
-    guard?: (guard: (execution: { name: string; agent?: Agent }) => unknown) => () => void;
+    guard?: (guard: (execution: ToolExecution) => unknown) => () => void;
   };
   if (typeof tools.guard !== 'function') return;
   ctx.effect(
@@ -65,13 +66,12 @@ export function applyDirectorToolGuard(
       tools.guard!((execution) => {
         if (!isDirector(execution.agent)) return undefined;
         if (isDirectorAllowedTool(execution.name, delegationTool)) return undefined;
+        if (isDelegationDefinition(execution.definition)) {
+          const native = nativeDelegations(execution.agent, delegationTool, nativeTools);
+          if (native.get(execution.name) === execution.definition) return undefined;
+        }
         return {
-          reason:
-            'Director Mode cannot call work tool "' +
-            execution.name +
-            '" directly. Delegate the work to a character-card subagent with ' +
-            delegationTool +
-            '.',
+          reason: `Director Mode cannot call "${execution.name}" directly. Use an available delegation tool such as ${delegationTool}.`,
         };
       }),
     'subagent-director: director tool guard',

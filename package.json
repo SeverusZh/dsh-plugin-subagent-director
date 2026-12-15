@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-subagent-director",
-  "version": "0.11.1",
-  "description": "Subagent Director: character cards for role-bound subagents plus Director Mode, an orchestration-only Agent Preset whose main agent delegates every task through a card and uses Agent Teams by default.",
+  "version": "0.12.0",
+  "description": "Subagent Director coordinates role-bound character cards and optional Codex and Claude Code subagents in an orchestration-only Agent Preset with Agent Teams enabled by default.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -65,9 +65,10 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.3.0-rc.1": "compatible"
+        "0.3.0-rc.1": "compatible",
+        "0.3.0-rc.2": "compatible"
       },
-      "node": ">=20"
+      "node": ">=22.19.0"
     }
   },
   "keywords": [
@@ -151,6 +152,7 @@
     "@deepseek-ai/dsh-storage-json": "0.3.0-rc.1",
     "@deepseek-ai/dsh-subagent": "0.3.0-rc.1",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tool-subagent": "0.3.0-rc.1",
     "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
     "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
     "@deepseek-ai/dsh-user-approval": "0.3.0-rc.1",

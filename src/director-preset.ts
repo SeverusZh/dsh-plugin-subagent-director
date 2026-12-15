@@ -58,7 +58,7 @@ export const DIRECTOR_PRESET: DirectorPresetDefinition = {
   // declared strings are what every locale displays. Keep the Chinese-facing
   // product copy here, matching the built-in preset labels.
   name: '导演模式',
-  description: '纯编排模式：主代理只做规划与委派，所有子代理必须由角色卡唤起，默认开启 Agent Teams。',
+  description: '主代理通过角色卡和已启用的 Codex、Claude Code 子代理编排任务，默认开启 Agent Teams。',
   order: 5,
   plugins: [
     {

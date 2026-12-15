@@ -15,6 +15,7 @@
  */
 import z from '@deepseek-ai/schemastery';
 
+import { DEFAULT_DIRECTOR_NATIVE_TOOLS, NATIVE_TOOL_NAME } from './director-native.js';
 import { SettingsFields } from './settings.js';
 
 /**
@@ -80,6 +81,9 @@ export interface DirectorConfig {
   /** Enable Agent Teams by default for new Director root sessions (default true). */
   directorTeamDefault?: boolean;
 
+  /** Exact Host tool names for one-shot delegation by the root Director. An empty list keeps card-only routing. */
+  directorNativeTools?: string[];
+
   /**
    * Prompt section layering (default 'layered'). 'layered' scopes the card pool
    * to audiences that can consume it, splits the pool rules from its status
@@ -114,6 +118,8 @@ const CompositionFields = {
   directorProvider: z.string().default('spawn'),
   directorWorkerPreset: z.string().default('standard'),
   directorTeamDefault: z.boolean().default(true),
+  directorNativeTools: z.array(z.string().required().pattern(NATIVE_TOOL_NAME).max(64))
+    .max(16).default([...DEFAULT_DIRECTOR_NATIVE_TOOLS]),
   promptLayering: z.union(['layered', 'legacy']).default('layered'),
   cardPoolAudience: z.union(['main-and-director', 'all-delegators']).default('main-and-director'),
   cardPoolDetail: z.union(['compact', 'full']).default('compact'),

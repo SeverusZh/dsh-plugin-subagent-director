@@ -28,6 +28,7 @@ describe('Director tool allowlist', () => {
       'grep',
       'subagent',
       'subagent_fork',
+      'team_task_unknown',
       'run_code',
       'present',
       'list_mcp_resources',

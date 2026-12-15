@@ -10,14 +10,14 @@
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen?style=flat-square&logo=node.js)](package.json)
 [![GitHub release](https://img.shields.io/github/v/release/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 [![GitHub stars](https://img.shields.io/github/stars/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%2F%200.2.3--alpha.2-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 </div>
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **最新发布 0.11.1**：[npm](https://www.npmjs.com/package/dsh-plugin-subagent-director/v/0.11.1) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.0** · [更新说明](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -38,7 +38,7 @@
 - **卡片检索** —— Director 模式提供 `subagent_card_search` 与 `subagent_card_get`，主代理先检索、复用或恢复已有卡片，没有匹配时才建卡；
 - **四级回退链** —— 单次调用参数 > 角色卡绑定 > 插件默认 > 继承主代理（未配置时零侵入）；
 - **主代理指引** —— 系统提示自动注入角色卡清单，分别说明每张卡的推荐委派与不推荐委派场景；
-- **Director 模式** —— 0.8.5 新增的编排专用 Agent Preset：主代理不做实际工作，每个子代理都必须经角色卡唤起，默认开启 Agent Teams；
+- **Director 模式** —— 主代理专注规划、委派与验收。角色卡负责持续协作，已启用的官方 Codex 和 Claude Code 工具可接手独立的一次性任务。默认开启 Agent Teams。
 - **配置界面** —— 插件详情页内现代卡片库（插件列表 → dsh-plugin-subagent-director）：搜索、按状态筛选、按权重/最近使用/名称排序、批量、卡片编辑器、导入导出与迁移；每张卡显示使用中/关闭池/已停用、使用次数与最近使用时间，并提供「永不入池」开关；亮暗主题通用，设置面板不再承载本插件配置；
 - **continuable 后台** —— 返回可续聊子代理 id，配合 send_message 持续委派；
 - **释放可持续子代理** —— 模型可见工具 `close_subagent(subagent_id)` 与子代理会话
@@ -197,13 +197,14 @@ Director Mode 是 0.8.5 引入的 **Agent Preset**，不再是命令或工具。
 「导演模式」即可进入。DSH 不会对第三方预设的 `name` / `description` 做运行时翻译，
 因此菜单统一显示插件声明的中文名称。
 
-- 主代理只保留编排面工具：`subagent_role`、`subagent_card_search` / `subagent_card_get` /
-  `subagent_card_create` / `subagent_card_update`、`close_subagent`、
-  `list_agents` / `send_message` / `wait_agent`、`ask_user_question` 与 Agent Teams
-  任务板；`session_send_message` 仅用于跨会话编排。宿主侧按白名单收窄工具目录并在执行层拦截其他工具，包括动态挂载的 MCP 工具，因此主代理
-  不能调用 bash、文件读写/搜索、技能、workflow 或内置 subagent。
-- 每个子代理必须由角色卡唤起：Director 会话中的 `subagent_role` 使用 agent scope
-  覆盖为 `role` 必填；主代理先调用 `subagent_card_search` 检索（需要全文时用
+- 主代理只做编排。工具目录和执行守卫都限制其直接使用 bash、文件读写、搜索、技能、工作流、
+  MCP、`subagent` 与 `subagent_fork`。角色卡管理、`close_subagent`、`list_agents`、
+  `send_message`、`wait_agent`、`ask_user_question`、`session_send_message` 与任务板继续可用。
+- 在 DSH 中启用官方 Codex 或 Claude Code 子代理后，根导演可用 `subagent_codex` 或
+  `subagent_claude_code` 委派一次性工作。工具返回名称，结果由完成通知送达。外部执行使用
+  自己的模型和权限，无法续聊。`directorNativeTools: []` 可恢复纯角色卡委派。
+  [导演模式指南](docs/director-mode.md) 包含多实例配置和混合编排示例。
+- 角色卡委派使用 `subagent_role`，Director 会话要求填写 `role`。主代理先调用 `subagent_card_search` 检索（需要全文时用
   `subagent_card_get`），优先复用已有卡片或通过一次成功委派恢复关闭池卡片；没有匹配
   卡片时才调用 `subagent_card_create` 建卡，再用返回的 id 委派；指引或固定提示词需要
   修正时用 `subagent_card_update` 打补丁，被用户锁定主代理编辑的卡片会拒绝该调用。
@@ -225,7 +226,7 @@ Director Mode 是 0.8.5 引入的 **Agent Preset**，不再是命令或工具。
   时退化为后台委派 + 结算通知，不引用任务板工具。
 - 子代理失败时主代理不得接手其任务：重写卡片或提示词重试、通过团队重新分派，或带证据
   向用户报告阻塞。
-- 子代理默认在 `standard` 预设上运行；卡片可以用 `agentPreset` 指定其他工作预设。
+- 角色卡子代理默认在 `standard` 预设上运行；卡片可以用 `agentPreset` 指定其他工作预设。
   Director 传输默认使用 `spawn`（支持独立 Agent Preset），可用 `directorProvider`
   覆盖；`fork` 会继承父上下文，不能用于 Director 的工作子代理。
 
@@ -261,17 +262,18 @@ DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines
 
 | DSH 版本 | 状态 |
 | --- | --- |
-| 0.3.0-rc.1 | ✅ npm ci / typecheck / 538 测试 / 构建 / rc.1 模块加载 |
+| 0.3.0-rc.1 | ✅ 使用锁定依赖验证类型、测试、构建和模块加载 |
+| 0.3.0-rc.2 | ✅ 隔离宿主加载官方 Codex 和 Claude Code 提供方，验证工具可见性、提示词及委派路由 |
 
 > 只列出**实际跑过**的版本；未实测的不列。
 
-0.3.0-rc.1 一行使用该版本的类型与运行时模块验证，未启动真实 rc.1 profile。DSH 0.2.x（含 0.2.3-alpha.3）已不再支持，请停留在 **0.10.1**。
+rc.1 使用该版本的类型与运行时模块，未启动独立 profile。rc.2 的委派验证使用模拟执行管理器，未向外部模型发送请求。DSH 0.2.x 用户请停留在 **0.10.1**。
 
 ## 🛠️ 开发 / Develop
 
 ```bash
-npm install
-npm test          # vitest（538 用例）
+npm ci
+npm test          # vitest
 npm run typecheck
 npm run build     # host(tsc) + client(rolldown bundle)
 ```

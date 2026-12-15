@@ -2,8 +2,8 @@
  * Director Mode identity and session classification.
  *
  * Director Mode is an Agent Preset, not a command or a tool. Only a session
- * composed from that preset may see the built-in director card, require a card
- * for every delegation, or enable Agent Teams by default.
+ * composed from that preset may see the built-in director card, require a role
+ * on the card tool, or enable Agent Teams by default.
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
