@@ -17,7 +17,7 @@
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **0.12.0** · [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.1** · [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -212,6 +212,8 @@ locale.
   `subagent_codex_sol` and `subagent_codex_luna` instances are also recognized when registered.
   Each call takes `description`, `prompt` and an optional `name`. It returns a name immediately
   and sends the result in a completion notice. The provider controls the model and permissions.
+  Codex tools that advertise `reasoning_effort` accept a level for that call. Omit it to keep the Codex default.
+  Stock DSH 0.3.0-rc.2 requires the optional [host patch](compat/README.md) for this feature.
   There is no card injection or follow-up inbox. The lead tracks these tasks on the board.
   Nested Directors keep using cards. Set `directorNativeTools: []` to disable one-shot routing,
   or supply an exact list of trusted tool names to replace the defaults. Apply composition changes

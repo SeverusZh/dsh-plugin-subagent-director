@@ -555,6 +555,40 @@ describe('Director dynamic tool catalog', () => {
     await h.scope.dispose();
   });
 
+  it('mentions per-call effort only for visible fixed-model Codex definitions that advertise it', async () => {
+    const h = await realToolsHarness();
+    const legacy = await h.official('subagent_codex', 'codex');
+    const provider = 'codex-sol';
+    const toolName = 'subagent_codex_sol';
+    const tool = defineTool({
+      name: toolName,
+      description: 'Fixed model',
+      guidance: h.tools.get('subagent_codex')!.guidance!,
+      parameters: { reasoning_effort: { type: 'string', enum: ['high', 'xhigh'] } },
+      output: { schema: { type: 'object', properties: {}, additionalProperties: false }, render: () => [] },
+      async execute() { return {}; },
+    });
+    h.hostEntries.push({
+      options: { name: '@deepseek-ai/dsh-tool-subagent' },
+      fiber: { state: 2, effectiveConfig: { toolName, provider, maxDepth: 'provider-managed' } },
+    });
+    const release = h.tools.register(tool);
+    const director = await h.ctx.plugin({ name, inject, apply, Config }, {});
+    expect(h.policy().split('\n').filter(line => line.includes('reasoning_effort'))).toEqual([
+      expect.stringContaining('For subagent_codex_sol, honor'),
+    ]);
+    expect(h.guard(toolName)).toBeUndefined();
+    const unshadow = h.agent.ctx!.tools.register({ ...tool });
+    expect(h.guard(toolName)).toBeDefined();
+    expect(h.policy()).not.toContain('reasoning_effort');
+    unshadow();
+    release();
+    expect(h.policy()).not.toContain('reasoning_effort');
+    await director.dispose();
+    await legacy.dispose();
+    await h.scope.dispose();
+  });
+
   it('rejects a global replacement pointing to a local, unrelated or wrong-family backend', async () => {
     const h = await realToolsHarness();
     const toolName = 'subagent_codex';

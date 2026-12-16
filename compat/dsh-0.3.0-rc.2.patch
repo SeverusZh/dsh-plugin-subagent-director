@@ -1,0 +1,414 @@
+diff --git a/packages/subagent/subagent-codex/README.md b/packages/subagent/subagent-codex/README.md
+index 418bff9..a593b1a 100644
+--- a/packages/subagent/subagent-codex/README.md
++++ b/packages/subagent/subagent-codex/README.md
+@@ -42,4 +42,5 @@ The layer inserts Host rows only, so any profile can select it, including the sh
+ | `providerName` | `codex` | Non-empty registry name on `ctx.subagents`; each mounted instance needs a unique value |
+ | `model` | native Codex settings | Optional non-empty model name fixed for every thread from this provider instance; omission sends no app-server override |
++| `reasoningEfforts` | `[]` | Allowed per-call levels for this instance, e.g. `[high, xhigh]`. An empty list hides the selector. |
+ | `env` | `{}` | Explicit child environment layered over the credential-scrubbed parent environment |
+ | `permissionMode` | `never` | Native non-interactive approval and sandbox mode fixed for every thread from this provider instance |
+@@ -94,5 +95,5 @@ This section explains how the provider drives a real Codex app-server and where
+
+ - **One fresh process, thread, and turn per run.** Every run spawns a fresh app-server, creates one ephemeral thread, and executes exactly one turn; there is no continuation, resume, or pooling.
+-- **Native configuration is authoritative.** Codex configuration and authentication stay native through the parent cwd, `HOME`, and `CODEX_HOME`; the provider overrides only the optional model and the thread's approval, reviewer, and sandbox fields.
++- **Native configuration is authoritative.** Codex keeps the parent cwd, `HOME`, and `CODEX_HOME` for configuration and authentication. The instance controls the thread model and permissions. An explicit `reasoning_effort` sets `turn/start.effort` for that delegation only. Omission preserves Codex's default.
+ - **Unattended by design.** Approval, user-input, and MCP requests are answered or declined without a human; unknown server requests fail the run.
+
+diff --git a/packages/subagent/subagent-codex/README.zh.md b/packages/subagent/subagent-codex/README.zh.md
+index b4419a7..afea697 100644
+--- a/packages/subagent/subagent-codex/README.zh.md
++++ b/packages/subagent/subagent-codex/README.zh.md
+@@ -42,4 +42,5 @@ kind: "package-bundle"
+ | `providerName` | `codex` | `ctx.subagents` 上的非空注册名称；每个已挂载实例都需要唯一值 |
+ | `model` | Codex 原生设置 | 为本提供方实例的每个线程固定的可选非空模型名称；省略时不发送 app-server 覆盖 |
++| `reasoningEfforts` | `[]` | 本实例允许按次选择的等级，如 `[high, xhigh]`。空列表隐藏该参数。 |
+ | `env` | `{}` | 叠加在已清理凭据的父环境之上的显式子进程环境 |
+ | `permissionMode` | `never` | 为本提供方实例的每个线程固定的原生非交互审批与沙箱模式 |
+@@ -94,5 +95,5 @@ Bundle 将 `tool-subagent-codex` 作为 Host 条目插入，因此 `subagent_cod
+
+ - **每次运行一个全新进程、线程与轮次。** 每次运行都会 spawn 全新 app-server、创建一个临时线程并恰好执行一个轮次；没有续接、恢复或池化。
+-- **原生配置是权威。** Codex 配置与身份验证经父级 cwd、`HOME` 与 `CODEX_HOME` 保持原生；提供方只覆盖可选模型以及线程的 approval、reviewer 与 sandbox 字段。
++- **原生配置是权威。** Codex 通过父级 cwd、`HOME` 和 `CODEX_HOME` 读取原生配置与认证。实例控制线程的模型和权限。显式传入 `reasoning_effort` 仅设置本次委派的 `turn/start.effort`。省略时沿用 Codex 默认值。
+ - **刻意无人值守。** 审批、用户输入与 MCP 请求都会在无人参与的情况下被应答或拒绝；未知服务器请求会使运行失败。
+
+diff --git a/packages/subagent/subagent-codex/src/index.ts b/packages/subagent/subagent-codex/src/index.ts
+index 5fbd8cb..cb43e2c 100644
+--- a/packages/subagent/subagent-codex/src/index.ts
++++ b/packages/subagent/subagent-codex/src/index.ts
+@@ -39,4 +39,6 @@ export interface Config {
+   /** Native Codex model fixed for this instance; omitted to inherit Codex settings. */
+   model?: string
++  /** Per-call levels supported by the configured model. Omit or leave empty to keep the native default only. */
++  reasoningEfforts?: ('high' | 'xhigh')[]
+   /**
+    * Explicit environment entries layered over the subprocess seam's
+@@ -53,4 +55,5 @@ export const Config: z<Config> = z.object({
+   providerName: z.string().min(1).default(DEFAULT_PROVIDER_NAME),
+   model: z.string().min(1),
++  reasoningEfforts: z.array(z.union(['high', 'xhigh'] as const).required()).default([]),
+   env: z.dict(z.string()).default({}),
+   permissionMode: z.union([...CODEX_PERMISSION_MODES])
+@@ -64,4 +67,5 @@ class CodexProvider implements SubagentProvider {
+   readonly capabilities: SubagentCapabilities = NO_START_CAPABILITIES
+   readonly inheritsParentContext = false
++  readonly nativeReasoningEfforts?: readonly string[]
+
+   constructor(
+@@ -69,5 +73,7 @@ class CodexProvider implements SubagentProvider {
+     private readonly ctx: Context,
+     private readonly config: ResolvedConfig,
+-  ) {}
++  ) {
++    if (config.reasoningEfforts.length) this.nativeReasoningEfforts = Object.freeze(config.reasoningEfforts)
++  }
+
+   start(request: ResolvedSubagentStartRequest) {
+@@ -109,4 +115,5 @@ export function apply(ctx: Context, config: Config): void {
+     providerName: config.providerName ?? DEFAULT_PROVIDER_NAME,
+     ...config.model === undefined ? {} : { model: config.model },
++    reasoningEfforts: [...new Set(config.reasoningEfforts)],
+     env: config.env as Record<string, string>,
+     permissionMode: config.permissionMode ?? DEFAULT_CODEX_PERMISSION_MODE,
+diff --git a/packages/subagent/subagent-codex/src/run.ts b/packages/subagent/subagent-codex/src/run.ts
+index 71dc39c..0836058 100644
+--- a/packages/subagent/subagent-codex/src/run.ts
++++ b/packages/subagent/subagent-codex/src/run.ts
+@@ -382,5 +382,5 @@ export async function startCodexRun(
+       try {
+         const terminal = await Promise.race([
+-          wire.runTurn(texts, runAbort.signal),
++          wire.runTurn(texts, runAbort.signal, request.nativeReasoningEffort),
+           publishedProcessFailure,
+         ])
+diff --git a/packages/subagent/subagent-codex/src/wire.ts b/packages/subagent/subagent-codex/src/wire.ts
+index 1432185..63014e5 100644
+--- a/packages/subagent/subagent-codex/src/wire.ts
++++ b/packages/subagent/subagent-codex/src/wire.ts
+@@ -308,4 +308,5 @@ export class CodexAppServerWire {
+    * @param texts - already validated task text blocks.
+    * @param signal - local cancellation for the published run.
++   * @param effort - optional per-turn override. Omission preserves the Codex default.
+    * @returns the shared subagent result.
+    */
+@@ -313,4 +314,5 @@ export class CodexAppServerWire {
+     texts: readonly string[],
+     signal: AbortSignal,
++    effort?: string,
+   ): Promise<SubagentResult> {
+     const completion = Promise.withResolvers<{
+@@ -323,4 +325,5 @@ export class CodexAppServerWire {
+       const response = object(await this.guarded(this.transport.request('turn/start', {
+         threadId,
++        ...effort === undefined ? {} : { effort },
+         input: texts.map(text => ({ type: 'text', text, text_elements: [] })),
+       }, signal), signal), 'turn/start response')
+diff --git a/packages/subagent/subagent-codex/tests/fixtures/loader/codex.patch.yml b/packages/subagent/subagent-codex/tests/fixtures/loader/codex.patch.yml
+index 1b917b4..c26e754 100644
+--- a/packages/subagent/subagent-codex/tests/fixtures/loader/codex.patch.yml
++++ b/packages/subagent/subagent-codex/tests/fixtures/loader/codex.patch.yml
+@@ -19,4 +19,5 @@
+         providerName: codex-primary
+         model: codex-primary-model
++        reasoningEfforts: [high, xhigh]
+
+     - id: subagent-codex-secondary
+diff --git a/packages/subagent/subagent-codex/tests/loader-composition.e2e.ts b/packages/subagent/subagent-codex/tests/loader-composition.e2e.ts
+index 8ae7088..49afe77 100644
+--- a/packages/subagent/subagent-codex/tests/loader-composition.e2e.ts
++++ b/packages/subagent/subagent-codex/tests/loader-composition.e2e.ts
+@@ -75,5 +75,5 @@ describe('Codex provider public Loader composition', () => {
+         {
+           name: 'subagent_codex_primary',
+-          parameterNames: ['description', 'name', 'prompt'],
++          parameterNames: ['description', 'name', 'prompt', 'reasoning_effort'],
+           required: ['description', 'prompt'],
+         },
+diff --git a/packages/subagent/subagent-codex/tests/real-product.spec.ts b/packages/subagent/subagent-codex/tests/real-product.spec.ts
+index cc16c6f..0216752 100644
+--- a/packages/subagent/subagent-codex/tests/real-product.spec.ts
++++ b/packages/subagent/subagent-codex/tests/real-product.spec.ts
+@@ -1,4 +1,4 @@
+ import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
+-import { startExternalActivation } from '../../subagent/tests/external-activation-helpers.ts'
++import { externalTestParent, startExternalActivation } from '../../subagent/tests/external-activation-helpers.ts'
+ import { execFile } from 'node:child_process'
+ import {
+@@ -215,4 +215,29 @@ function responseInputTexts(body: Record<string, unknown>): string[] {
+
+ describe('real @openai/codex 0.153.4 product', () => {
++  it('applies effort only to the selected turn and keeps the provider model fixed', async () => {
++    const { ctx, handles } = await realRuntime()
++    const { fixture, env, workspace } = await realInstanceFixture([
++      { kind: 'complete', text: 'first' },
++      { kind: 'complete', text: 'second' },
++      { kind: 'complete', text: 'default' },
++    ])
++    const parent = await externalTestParent(ctx, workspace)
++    await ctx.plugin(codex, { model: 'gpt-5.4', reasoningEfforts: ['high', 'xhigh'], env })
++    for (const effort of ['high', 'xhigh', undefined]) {
++      const run = await startExternalActivation(ctx, 'codex', {
++        parent, signal: new AbortController().signal,
++        prompt: [{ type: 'text', text: 'Check reasoning level.' }],
++        ...effort === undefined ? {} : { nativeReasoningEffort: effort },
++      })
++      await expect(run.result).resolves.toMatchObject({ stopReason: 'completed' })
++      await run.dispose()
++    }
++    expect(fixture.requests.map(entry => entry.body.model)).toEqual(Array(3).fill('gpt-5.4'))
++    expect(fixture.requests.map(entry => entry.body.reasoning)).toMatchObject([
++      { effort: 'high' }, { effort: 'xhigh' }, { effort: 'medium' },
++    ])
++    await expectQuiescent(handles)
++  }, 60_000)
++
+   it('starts approve-for-me through the real app-server and returns exact text', async () => {
+     const sentinel = 'REAL_CODEX_SENTINEL_0_149_1'
+diff --git a/packages/subagent/subagent-codex/tests/subagent-codex.spec.ts b/packages/subagent/subagent-codex/tests/subagent-codex.spec.ts
+index b61de58..5232ba1 100644
+--- a/packages/subagent/subagent-codex/tests/subagent-codex.spec.ts
++++ b/packages/subagent/subagent-codex/tests/subagent-codex.spec.ts
+@@ -487,4 +487,5 @@ describe('task admission and package contracts', () => {
+       providerName: 'codex-safe',
+       model: 'codex-safe-model',
++      reasoningEfforts: ['high', 'xhigh'],
+       env: { DSH_CODEX_INSTANCE: 'safe' },
+       permissionMode: 'never',
+@@ -502,8 +503,13 @@ describe('task admission and package contracts', () => {
+     expect(added).toEqual(['codex-safe', 'codex-bypass'])
+
++    for (const [provider, effort] of [['codex-safe', 'low'], ['codex-bypass', 'high']] as const) {
++      await expect(startExternalActivation(ctx, provider, { ...request(), nativeReasoningEffort: effort }))
++        .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
++    }
++    expect(spawnSpecs).toHaveLength(0)
+     const safeController = new AbortController()
+     const safeStarting = startExternalActivation(ctx,
+       'codex-safe',
+-      request(undefined, safeController.signal),
++      { ...request(undefined, safeController.signal), nativeReasoningEffort: 'xhigh' },
+     )
+     const bypassStarting = startExternalActivation(ctx, 'codex-bypass', request())
+@@ -517,4 +523,5 @@ describe('task admission and package contracts', () => {
+       const threadStart = await child.peer.nextMethod('thread/start')
+       expect(threadStart.params).toMatchObject({ model })
++      expect(threadStart.params).not.toHaveProperty('effort')
+       child.peer.respond(threadStart, {
+         thread: { id: 'thread-1', ephemeral: true },
+@@ -534,4 +541,6 @@ describe('task admission and package contracts', () => {
+     const safeTurn = await safeChild.peer.nextMethod('turn/start')
+     const bypassTurn = await bypassChild.peer.nextMethod('turn/start')
++    expect(safeTurn.params).toHaveProperty('effort', 'xhigh')
++    expect(bypassTurn.params).not.toHaveProperty('effort')
+     safeChild.peer.respond(safeTurn, { turn: { id: 'turn-safe' } })
+     bypassChild.peer.send(
+@@ -595,4 +604,7 @@ describe('task admission and package contracts', () => {
+     expect(codex.Config({ model: 'gpt-codex' }).model).toBe('gpt-codex')
+     expect(() => codex.Config({ model: '' })).toThrow()
++    expect(codex.Config({}).reasoningEfforts).toEqual([])
++    expect(codex.Config({ reasoningEfforts: ['high', 'xhigh'] }).reasoningEfforts).toEqual(['high', 'xhigh'])
++    expect(() => codex.Config({ reasoningEfforts: ['bogus'] } as never)).toThrow()
+     expect(codex.Config({}).permissionMode).toBe(DEFAULT_CODEX_PERMISSION_MODE)
+     for (const permissionMode of CODEX_PERMISSION_MODES) {
+diff --git a/packages/subagent/subagent/README.md b/packages/subagent/subagent/README.md
+index 25f353e..ab7c490 100644
+--- a/packages/subagent/subagent/README.md
++++ b/packages/subagent/subagent/README.md
+@@ -133,4 +133,6 @@ This section explains how the service is built and where the observable behavior
+ ### Provider declarations and structured output
+
++An external provider with a fixed model and no `agentOptions` may publish `nativeReasoningEfforts`. A request can select one listed `nativeReasoningEffort` or omit it to keep the native default. The runtime rejects unsupported levels before allocating a child.
++
+ The service validates requested capabilities and binds execution to that exact provider instance before creation. The manager receives the bound operation rather than a provider lookup. Local providers only declare `continuable` and whether children inherit parent context. For an inheriting provider, the manager seeds the child with the parent log through its last completed turn. The manager captures the parent model settings, delegated permissions, and composition before creating the child. External providers retain `start()` as a transport adapter and retain their own permission systems. The common manager owns their published execution. Structured tools, instructions, validation, and terminal guards belong to one local activation; they are not persisted as resume configuration. The child can submit its structured result after consuming accepted input. Work that depends on descendants must explicitly wait for their results. Staging a result closes further input through tool-result policy and any enclosing PTC execution; a rejected result reopens input, while a committed result keeps it closed. Later cold resume has no structured schema.
+
+diff --git a/packages/subagent/subagent/README.zh.md b/packages/subagent/subagent/README.zh.md
+index 1a1b0b9..975a00a 100644
+--- a/packages/subagent/subagent/README.zh.md
++++ b/packages/subagent/subagent/README.zh.md
+@@ -133,4 +133,6 @@ kind: "package-reference"
+ ### 提供方声明与结构化输出
+
++使用固定模型且不支持 `agentOptions` 的外部提供方可声明 `nativeReasoningEfforts`。请求可用 `nativeReasoningEffort` 选择其中一级，省略时保留原生默认值。运行时在创建子级前拒绝不支持的等级。
++
+ 服务在创建前校验请求能力，并把执行绑定到该确切提供方实例。管理器接收绑定后的操作，而不再按名称查找提供方。本地提供方只声明 `continuable` 以及子级是否继承父级上下文。对于继承上下文的提供方，管理器将父级日志截至最近一个已完成轮次的事件作为子级种子。管理器在创建子级前捕获父级模型设置、委派权限和组合。外部提供方保留 `start()` 作为传输适配器，并保留各自的权限系统；统一管理器拥有已发布的执行。结构化工具、指令、校验与终止保护仅属于一次本地 activation，不作为恢复配置持久化。子代理消费已接受的输入后即可提交结构化结果。依赖后代结果的工作必须显式等待。结果暂存后，在工具结果策略及外层 PTC 执行完成前拒绝继续输入；结果被拒绝后重新开放输入，提交成功后则保持关闭。后续冷恢复不带结构化 schema。
+
+diff --git a/packages/subagent/subagent/src/index.ts b/packages/subagent/subagent/src/index.ts
+index d8d4e25..8877d98 100644
+--- a/packages/subagent/subagent/src/index.ts
++++ b/packages/subagent/subagent/src/index.ts
+@@ -657,4 +657,13 @@ export class SubagentRuntime extends TypertRemoteService {
+   /** Reject the first requested capability that the provider lacks. */
+   private assertCapabilities(provider: SubagentProvider, request: SubagentStartRequest): void {
++    if (request.nativeReasoningEffort !== undefined && (
++      provider.continuable || provider.capabilities.agentOptions
++      || !provider.nativeReasoningEfforts?.includes(request.nativeReasoningEffort)
++    )) {
++      throw new SubagentError(
++        `subagent provider "${provider.name}" does not support the requested native reasoning effort`,
++        'UNSUPPORTED_CAPABILITY',
++      )
++    }
+     if (request.agentPreset !== undefined && (!provider.capabilities.agentPreset || provider.inheritsParentContext)) {
+       throw new SubagentError(
+diff --git a/packages/subagent/subagent/src/types.ts b/packages/subagent/subagent/src/types.ts
+index e24d582..722bc13 100644
+--- a/packages/subagent/subagent/src/types.ts
++++ b/packages/subagent/subagent/src/types.ts
+@@ -184,4 +184,6 @@ export interface SubagentStartRequest {
+    */
+   readonly agentOptions?: AgentOptions
++  /** One external turn's effort from the provider's nativeReasoningEfforts. Omission keeps its native default. */
++  readonly nativeReasoningEffort?: string
+   /**
+    * Object-rooted JSON Schema within `assertObjectJsonSchema`'s enforced subset. Start rejects
+@@ -311,4 +313,6 @@ export interface SubagentProvider {
+    */
+   readonly agentRouteDefaults?: Readonly<{ provider: string; model: string }>
++  /** Allowed per-call levels for a fixed external model. Omission leaves the tool without a native effort selector. */
++  readonly nativeReasoningEfforts?: readonly string[]
+   /**
+    * Run children as local continuable Agents. The continuation manager owns identity
+diff --git a/packages/subagent/tool-subagent/README.md b/packages/subagent/tool-subagent/README.md
+index 8928ce0..e07e90d 100644
+--- a/packages/subagent/tool-subagent/README.md
++++ b/packages/subagent/tool-subagent/README.md
+@@ -73,4 +73,8 @@ Duplicate or empty preset ids fail at load. The selected preset is resolved when
+ Compose persona and tools in the [preset plugin list](../../preset/agent-preset-registry/README.md). Tool configuration containing `persona` or `toolFilter` fails at load with a migration error. Local children use the shared [preset restoration rules](../subagent/README.md#restoring-child-composition).
+
++### Fixed external models
++
++Providers that advertise `nativeReasoningEfforts` expose an optional `reasoning_effort` enum for a single delegation. Omit it to keep the native default. This path keeps `modelSelection` disabled and rejects `provider` and `model` overrides.
++
+ ### Selecting a child LLM
+
+diff --git a/packages/subagent/tool-subagent/README.zh.md b/packages/subagent/tool-subagent/README.zh.md
+index c037063..1a66423 100644
+--- a/packages/subagent/tool-subagent/README.zh.md
++++ b/packages/subagent/tool-subagent/README.zh.md
+@@ -73,4 +73,8 @@ kind: "package-reference"
+ 在 [preset 插件列表](../../preset/agent-preset-registry/README.zh.md)中配置 persona 与工具。包含 `persona` 或 `toolFilter` 的工具配置在加载时会报迁移错误。本地子级采用共享的 [preset 恢复规则](../subagent/README.zh.md#restoring-child-composition)。
+
++### 固定外部模型
++
++声明 `nativeReasoningEfforts` 的提供方会公开可选的 `reasoning_effort` 枚举，仅本次委派生效。省略时沿用原生默认值。该路径保持 `modelSelection` 关闭，拒绝覆盖 `provider` 和 `model`。
++
+ ### 选择子级 LLM
+
+diff --git a/packages/subagent/tool-subagent/src/index.ts b/packages/subagent/tool-subagent/src/index.ts
+index 354a7df..81401bd 100644
+--- a/packages/subagent/tool-subagent/src/index.ts
++++ b/packages/subagent/tool-subagent/src/index.ts
+@@ -215,4 +215,7 @@ export function apply(ctx: Context, config: Config): void {
+     const wording = providerWording(subagentProvider.inheritsParentContext)
+     const providerRouteDefaults = subagentProvider.agentRouteDefaults
++    const nativeEfforts = subagentProvider.continuable || subagentProvider.capabilities.agentOptions
++      ? undefined
++      : subagentProvider.nativeReasoningEfforts
+     const providerSource = config.modelDiscovery === true ? ' Use a provider id listed by `list_subagent_models`.' : ''
+     const definition = defineTool({
+@@ -257,4 +260,11 @@ export function apply(ctx: Context, config: Config): void {
+           },
+         },
++        ...nativeEfforts?.length ? {
++          reasoning_effort: {
++            type: 'string' as const,
++            enum: [...nativeEfforts],
++            description: 'Reasoning level for this delegation only. Omit to keep the fixed model’s default.',
++          },
++        } : {},
+         ...modelSelectionEnabled ? {
+           provider: {
+@@ -294,5 +304,10 @@ export function apply(ctx: Context, config: Config): void {
+
+         const agentPreset = presets.resolve(args as PresetSelectionRequest)
+-        const modelRequest = delegationModelRequest(args as DelegationModelRequest)
++        const { reasoning_effort: effort, ...route } = args as DelegationModelRequest
++        const nativeReasoningEffort = nativeEfforts?.length ? effort : undefined
++        const modelRequest = delegationModelRequest(nativeEfforts?.length ? route : args as DelegationModelRequest)
++        if (nativeEfforts?.length && ctx.subagents.getProvider(config.provider) !== subagentProvider) {
++          throw new SubagentError('subagent provider changed before delegation', 'PROVIDER_CHANGED')
++        }
+         const settingsRoute = hasDelegationModelRequest(modelRequest) ? undefined : settingsDefaultRoute(subagentProvider)
+         const routes = modelSelectionEnabled && hasDelegationModelRequest(modelRequest)
+@@ -344,4 +359,5 @@ export function apply(ctx: Context, config: Config): void {
+           parent,
+           ...agentPreset === undefined ? {} : { agentPreset },
++          ...nativeReasoningEffort === undefined ? {} : { nativeReasoningEffort },
+           ...requestedChildAgentOptions !== undefined ? { agentOptions: requestedChildAgentOptions } : {},
+           ...maxDepth !== undefined ? { maxDepth } : {},
+diff --git a/packages/subagent/tool-subagent/tests/model-selection.spec.ts b/packages/subagent/tool-subagent/tests/model-selection.spec.ts
+index 3e28c42..c5082d4 100644
+--- a/packages/subagent/tool-subagent/tests/model-selection.spec.ts
++++ b/packages/subagent/tool-subagent/tests/model-selection.spec.ts
+@@ -30,5 +30,5 @@ import {
+   preflightChildLlmRoute,
+ } from '../src/model-selection.ts'
+-import { callSubagent, modelSelectionSetupAgent, setup, text } from './harness.ts'
++import { callSubagent, disposeSetupProvider, modelSelectionSetupAgent, setup, text } from './harness.ts'
+
+ const REASONING = {
+@@ -61,4 +61,42 @@ async function parentWithRoute(
+
+ describe('dsh-tool-subagent model selection', () => {
++  it('keeps concurrent native efforts separate from LLM routes and the parent effort', async () => {
++    const starts: SubagentStartRequest[] = []
++    const ctx = await setup({ provider: 'mock', parentAgentOptions: PARENT_MODEL }, {
++      capabilities: { agentOptions: false },
++      nativeReasoningEfforts: ['high', 'xhigh'],
++      onStart: req => { starts.push(req) },
++    })
++    const args = { description: 'Review the change', prompt: 'Check the diff.' }
++    const runs = await Promise.all([{}, { reasoning_effort: 'high' }, { reasoning_effort: 'xhigh' }]
++      .map(fields => callSubagent(ctx, { ...args, ...fields })))
++    for (const result of runs) expect(text(result)).toContain('started subagent')
++    expect(starts.map(req => req.nativeReasoningEffort).sort()).toEqual(['high', 'xhigh', undefined])
++    for (const req of starts) expect(req).not.toHaveProperty('agentOptions')
++    for (const fields of [
++      { reasoning_effort: 'low' }, { reasoning_effort: '' }, { model: 'other' }, { provider: 'other' },
++      { provider: 'other', model: 'other', reasoning_effort: 'high' },
++    ]) {
++      const result = await callSubagent(ctx, { ...args, ...fields })
++      expect(result.isError).toBe(true)
++    }
++    expect(starts).toHaveLength(3)
++  })
++
++  it('rejects a retained native tool after its provider was replaced even without an effort', async () => {
++    const ctx = await setup({ provider: 'mock' }, {
++      capabilities: { agentOptions: false }, nativeReasoningEfforts: ['high'],
++    })
++    const agent = modelSelectionSetupAgent(ctx)
++    const old = ctx.tools.get('subagent', agent)!
++    await disposeSetupProvider(ctx)
++    const onStart = vi.fn()
++    await mock.mountScriptedProvider(ctx, { name: 'mock', onStart })
++    await expect(old.execute({ prompt: 'Review', description: 'Review' }, {
++      agent, signal: new AbortController().signal,
++    } as never)).rejects.toMatchObject({ code: 'PROVIDER_CHANGED' })
++    expect(onStart).not.toHaveBeenCalled()
++  })
++
+   async function localTool(
+     agentOptions?: Agent['options'],
+diff --git a/packages/subagent/tool-subagent/tests/scripted-provider.ts b/packages/subagent/tool-subagent/tests/scripted-provider.ts
+index 7b7256d..da9f24a 100644
+--- a/packages/subagent/tool-subagent/tests/scripted-provider.ts
++++ b/packages/subagent/tool-subagent/tests/scripted-provider.ts
+@@ -33,4 +33,5 @@ export interface Config {
+   /** Start-time features advertised by the provider. */
+   capabilities?: Partial<SubagentCapabilities>
++  nativeReasoningEfforts?: readonly string[]
+   /** Whether tool descriptions say the child inherits this conversation. */
+   inheritsParentContext?: boolean
+@@ -47,4 +48,5 @@ class ScriptedSubagentProvider implements SubagentProvider {
+   readonly capabilities: SubagentCapabilities
+   readonly inheritsParentContext: boolean
++  readonly nativeReasoningEfforts?: readonly string[]
+   private started = 0
+
+@@ -54,4 +56,5 @@ class ScriptedSubagentProvider implements SubagentProvider {
+   ) {
+     this.capabilities = { ...DEFAULT_CAPABILITIES, ...config.capabilities }
++    if (config.nativeReasoningEfforts) this.nativeReasoningEfforts = config.nativeReasoningEfforts
+     this.inheritsParentContext = config.inheritsParentContext ?? false
+   }

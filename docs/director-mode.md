@@ -26,7 +26,15 @@ Director Mode 是 0.8.5 引入的 Agent Preset。它不是命令，也不是工�
 | 固定角色、指定工作预设、后续修订 | `subagent_role` | 默认返回可续聊子代理 id，收到完成通知后可用 `send_message` 继续 |
 | 一次独立评审、界限清晰的实现或分析 | `subagent_codex` 或 `subagent_claude_code` | 立即返回名称，等待完成通知。下一轮需要带上必要上下文重新委派 |
 
-外部工具只接收 `description`、`prompt` 和可选的 `name`。提供方配置决定模型、权限、认证与递归限制。角色卡的模型回退链、固定提示词、`agentPreset`、`maxDepth` 和 `run_in_background` 均不应用于外部工具。外部执行可接触共享工作目录，其内部操作由原生后端管理。`send_message` 和 `close_subagent` 不适用于外部任务。
+外部工具接收 `description`、`prompt` 和可选的 `name`。提供方配置决定模型、权限、认证与递归限制。角色卡的模型回退链、固定提示词、`agentPreset`、`maxDepth` 和 `run_in_background` 均不应用于外部工具。外部执行可接触共享工作目录，其内部操作由原生后端管理。`send_message` 和 `close_subagent` 不适用于外部任务。
+
+当宿主的 Codex 工具列出 `reasoning_effort` 时，导演可以逐次选择该工具允许的思考等级。工具名称决定模型，省略等级时使用 Codex 自身的默认设置。等级仅影响本次委派，其他并发任务和后续调用不受影响。原版 DSH 0.3.0-rc.2 需另行启用[宿主兼容补丁](../compat/README.md)，单独更新导演插件无法新增参数。
+
+```text
+subagent_codex({ description: "检查变更", prompt: "只读复核配置变更。", reasoning_effort: "high" })
+subagent_codex_sol({ description: "审查并发", prompt: "核对并发隔离和资源释放。", reasoning_effort: "xhigh" })
+subagent_codex_luna({ description: "核对文档", prompt: "检查示例与实际参数一致性。" })
+```
 
 例如，用一张开发卡完成实现后，再交给独立的 Codex 子代理审查。启用时间线时需在实际提示中带上已保存的树与任务 id。
 

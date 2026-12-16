@@ -2,6 +2,13 @@
 
 本项目的所有显著变更都会记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.12.1 - 2026-12-16
+
+### 新增
+
+- 根导演根据当前可见的固定模型 Codex 工具识别 `reasoning_effort`，可按次选择工具允许的思考等级。省略时沿用 Codex 默认值，模型绑定与权限保持不变。
+- 随包提供 DSH `0.3.0-rc.2` 的[可选源码补丁与离线验收脚本](compat/README.md)。补丁允许各实例分别启用 `high` 和 `xhigh`。安装插件不会自动修改宿主，未启用此功能的工具保持原有调用方式。
+
 ## 0.12.0 - 2026-12-16
 
 ### 新增

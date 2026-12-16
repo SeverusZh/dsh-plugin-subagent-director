@@ -91,6 +91,8 @@ export interface DirectorPolicyOptions {
   teamMember?: boolean;
   /** One-shot delegation tools visible to this root. */
   nativeTools?: readonly string[];
+  /** Codex tools whose current schema allows an independent per-call effort. */
+  effortTools?: readonly string[];
 }
 
 /**
@@ -115,6 +117,10 @@ export function renderDirectorPolicy(toolName: string, options: DirectorPolicyOp
       `- Available one-shot tools include ${routes.join(', ')}. Call the exact tool directly for a bounded task such as an independent review. Supply description, a self-contained prompt and optionally a unique name. The host selects the model. Card bindings, role and run_in_background do not apply.`,
       '- A one-shot call returns a name immediately. Collect its completion notice. Never send_message or close_subagent to it. For another pass, start a fresh call with the relevant findings and a new name. Check for partial edits before retrying.',
     );
+    const selectable = native.filter(name => name.startsWith('subagent_codex') && options.effortTools?.includes(name));
+    if (selectable.length) {
+      lines.push(`- For ${selectable.join(', ')}, honor a requested reasoning_effort from that tool's allowed values. Report an unsupported level instead of silently changing it. Omit the field to use the Codex default.`);
+    }
   }
   lines.push(
     `- For ${toolName}, search with subagent_card_search (includeClosed: true) and check subagent_card_get. Reuse a match. A closed card returns to active after one successful delegation to its id. Repair stale guidance with subagent_card_update and respect user locks. Use subagent_card_create only when no card fits. Always pass a real card id as role.`,
@@ -190,11 +196,17 @@ export function applyDirectorPolicy(
           text: (context: { agent?: Agent } | undefined) => {
             const agent = context?.agent;
             if (!isDirector(agent)) return '';
+            const native = nativeDelegations(agent, toolName, probes.nativeTools);
             return renderDirectorPolicy(toolName, {
               timeline: timeline(agent) === true,
               team: team(agent) === true,
               teamMember: audienceOf(agent?.session?.header) !== 'root',
-              nativeTools: [...nativeDelegations(agent, toolName, probes.nativeTools).keys()],
+              nativeTools: [...native.keys()],
+              effortTools: [...native].filter(([, tool]) => {
+                const fields = tool.parameters.properties;
+                return typeof fields === 'object' && fields !== null && Object.hasOwn(fields, 'reasoning_effort')
+                  && !Object.hasOwn(fields, 'provider') && !Object.hasOwn(fields, 'model');
+              }).map(([name]) => name),
             });
           },
         }),
