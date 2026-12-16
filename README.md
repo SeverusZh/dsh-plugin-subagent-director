@@ -17,7 +17,7 @@
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **0.12.0** · [更新说明](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.1** · [更新说明](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -203,6 +203,7 @@ Director Mode 是 0.8.5 引入的 **Agent Preset**，不再是命令或工具。
 - 在 DSH 中启用官方 Codex 或 Claude Code 子代理后，根导演可用 `subagent_codex` 或
   `subagent_claude_code` 委派一次性工作。工具返回名称，结果由完成通知送达。外部执行使用
   自己的模型和权限，无法续聊。`directorNativeTools: []` 可恢复纯角色卡委派。
+  支持按次选择思考等级的 Codex 工具会显示 `reasoning_effort`，省略时沿用 Codex 默认值。原版 DSH 0.3.0-rc.2 需另行启用[宿主兼容补丁](compat/README.md)。
   [导演模式指南](docs/director-mode.md) 包含多实例配置和混合编排示例。
 - 角色卡委派使用 `subagent_role`，Director 会话要求填写 `role`。主代理先调用 `subagent_card_search` 检索（需要全文时用
   `subagent_card_get`），优先复用已有卡片或通过一次成功委派恢复关闭池卡片；没有匹配

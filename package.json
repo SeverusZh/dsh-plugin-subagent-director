@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-subagent-director",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Subagent Director coordinates role-bound character cards and optional Codex and Claude Code subagents in an orchestration-only Agent Preset with Agent Teams enabled by default.",
   "type": "module",
   "main": "lib/index.js",
@@ -22,7 +22,11 @@
     "locale/*.json",
     "docs/assets/screenshots",
     "docs/character-cards.md",
-    "docs/director-mode.md"
+    "docs/director-mode.md",
+    "compat/README.md",
+    "compat/LICENSE-DeepSeek",
+    "compat/dsh-0.3.0-rc.2.patch",
+    "compat/verify-codex-effort.mjs"
   ],
   "scripts": {
     "build": "npm run clean && tsc -p tsconfig.json && node scripts/build-client.mjs",
