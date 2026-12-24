@@ -36,7 +36,7 @@ import {
   latestRequestHeaderModel,
 } from '../src/remote.js';
 import { SUBAGENT_DIRECTOR_SETTINGS_NAMESPACE, SUBAGENT_MODEL_SELECTION_NAMESPACE } from '../src/settings.js';
-import { clearResidentHandles, trackResident } from '../src/resident-handles.js';
+import { clearResidentHandles, noteSubagentEnd, noteSubagentStart, trackResident } from '../src/resident-handles.js';
 
 const NS = SUBAGENT_DIRECTOR_SETTINGS_NAMESPACE;
 
@@ -645,6 +645,61 @@ describe('dispatchSubagentClose', () => {
       expect(result.error.code).toBe('subagent-close-failed');
       expect(result.error.message).toContain('teardown failed');
     }
+  });
+
+  it('maps a host-shaped failure once, then reports the ended activation closed on retry', async () => {
+    let rejectDispose!: (reason?: unknown) => void;
+    const pending = new Promise<void>((_resolve, reject) => {
+      rejectDispose = reject;
+    });
+    const dispose = vi.fn(() => pending);
+    noteSubagentStart({ runId: 'run-9', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-child-9' });
+    trackResident('parent-1', activation('child-9', dispose), 'run-9');
+    const first = dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    noteSubagentEnd({ runId: 'run-9', id: 'child-9', parentSessionId: 'parent-1', local: true });
+    rejectDispose(new Error('activation handle disposal failed'));
+    const failed = await first;
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.code).toBe('subagent-close-failed');
+      expect(failed.error.message).toContain('activation handle disposal failed');
+    }
+    const retried = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    expect(retried).toEqual({ ok: true, value: { closed: true } });
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('targets the newer same-id activation after an old close is still pending', async () => {
+    let releaseA!: () => void;
+    const pendingA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const disposeA = vi.fn(() => pendingA);
+    const disposeB = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-a' });
+    trackResident('parent-1', activation('child-9', disposeA), 'run-a');
+    const closingA = dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-b' });
+    trackResident('parent-1', activation('child-9', disposeB), 'run-b');
+    const closingB = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    expect(closingB).toEqual({ ok: true, value: { closed: true } });
+    expect(disposeB).toHaveBeenCalledTimes(1);
+    releaseA();
+    expect(await closingA).toEqual({ ok: true, value: { closed: true } });
+    expect(disposeA).toHaveBeenCalledTimes(1);
+    expect(disposeB).toHaveBeenCalledTimes(1);
   });
 
   it('rejects with bad-request for a malformed payload', async () => {

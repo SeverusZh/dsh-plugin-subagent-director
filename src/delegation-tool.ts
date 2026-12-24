@@ -47,7 +47,7 @@ import type { CardService } from './card-store.js';
 import { isCardEnabled, renderCardPrompt } from './card-types.js';
 import { readNamespaceValue, SUBAGENT_MODEL_SELECTION_NAMESPACE } from './settings.js';
 import { resolveRoute, type SubagentDirectorSettings } from './route-resolver.js';
-import { trackResident } from './resident-handles.js';
+import { createActivationCapture, discardActivationCapture, runWithActivationCapture, trackResident } from './resident-handles.js';
 
 /** Stable log namespace prefix for delegation/tool diagnostics (design section 10). */
 export const DELEGATION_TOOL_PREFIX = 'subagent-director';
@@ -224,6 +224,7 @@ async function settleForegroundActivation(activation: SubagentActivation): Promi
     activation.result.then((result) => {
       const error = stopReasonError(result);
       if (error !== undefined) throw new Error(withPartialText(error, result.output));
+      // SAFETY: SubagentResult.output is the host's JSON-serializable content block list; the tool output schema mirrors it.
       return { kind: 'foreground' as const, runId: String(activation.childId), output: result.output as unknown as JsonValue[] };
     }),
   ]);
@@ -740,18 +741,27 @@ export function createDelegationTool(options: {
       // child is a one-shot external execution (background).
       let started = false;
       try {
-        const activation = await ctx.subagents.startActivation({
-          provider: transportName,
-          label: args.description,
-          ...request,
-          ...(childId !== undefined ? { childId } : {}),
-          signal: exec.signal,
-          delivery: 'parent',
-        });
+        const capture = createActivationCapture(String(parent.id), childId === undefined ? undefined : String(childId));
+        let activation: SubagentActivation;
+        try {
+          activation = await runWithActivationCapture(capture, () => ctx.subagents.startActivation({
+            provider: transportName,
+            label: args.description,
+            ...request,
+            ...(childId !== undefined ? { childId } : {}),
+            signal: exec.signal,
+            delivery: 'parent',
+          }));
+        } catch (error) {
+          discardActivationCapture(capture);
+          throw error;
+        }
         started = true;
+        if (transportProvider.continuable === true) {
+          trackResident(String(parent.id), activation, capture.runId);
+        }
         await noteCardUse();
         if (transportProvider.continuable === true) {
-          trackResident(String(parent.id), activation);
           return { kind: 'continuable' as const, subagentId: activation.childId };
         }
         return { kind: 'background' as const, jobId: activation.childId };

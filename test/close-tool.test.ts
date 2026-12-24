@@ -13,7 +13,16 @@ import {
   createCloseSubagentParameters,
   createCloseSubagentTool,
 } from '../src/close-tool.js';
-import { clearResidentHandles, closeResident, forgetResident, markResidentEnded, supersedeResident, trackResident } from '../src/resident-handles.js';
+import {
+  clearResidentHandles,
+  closeResident,
+  forgetResident,
+  markResidentEnded,
+  noteSubagentEnd,
+  noteSubagentStart,
+  supersedeResident,
+  trackResident,
+} from '../src/resident-handles.js';
 import { createCardService } from './card-fixtures.js';
 
 function fakeActivation(childId: string, dispose: () => Promise<void> = async () => {}): SubagentActivation {
@@ -124,15 +133,17 @@ describe('createCloseSubagentTool', () => {
   });
 
   it('coalesces concurrent releases into one disposal', async () => {
-    const dispose = vi.fn(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    const dispose = vi.fn(() => gate);
     trackResident('agent-1', fakeActivation('child-9', dispose));
-    const [first, second] = await Promise.all([
-      closeResident('agent-1', 'child-9'),
-      closeResident('agent-1', 'child-9'),
-    ]);
-    expect([first, second]).toEqual(['closed', 'closed']);
+    const first = closeResident('agent-1', 'child-9');
+    const second = closeResident('agent-1', 'child-9');
+    expect(dispose).toHaveBeenCalledTimes(1);
+    release();
+    await expect(Promise.all([first, second])).resolves.toEqual(['closed', 'closed']);
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
@@ -206,5 +217,47 @@ describe('createCloseSubagentTool', () => {
     await expect(tool.execute({ subagent_id: 'child-9' }, { agent: undefined } as never)).rejects.toThrow(
       /close_subagent requires a calling agent/,
     );
+  });
+
+  it('reports a host-shaped failure once and then closes idempotently as ended', async () => {
+    let rejectDispose!: (reason?: unknown) => void;
+    const pending = new Promise<void>((_resolve, reject) => {
+      rejectDispose = reject;
+    });
+    const dispose = vi.fn(() => pending);
+    noteSubagentStart({ runId: 'run-9', id: 'child-9', parentSessionId: 'agent-1', local: true }, { id: 'agent-child-9' });
+    trackResident('agent-1', fakeActivation('child-9', dispose), 'run-9');
+    const tool = createCloseSubagentTool({ ctx: {} as never });
+    const first = tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never);
+    noteSubagentEnd({ runId: 'run-9', id: 'child-9', parentSessionId: 'agent-1', local: true });
+    rejectDispose(new Error('activation handle disposal failed'));
+    await expect(first).rejects.toThrow(/close_subagent failed to release "child-9".*activation handle disposal failed/);
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a newer same-id activation after an older close settles late', async () => {
+    let releaseA!: () => void;
+    const pendingA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const disposeA = vi.fn(() => pendingA);
+    const disposeB = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'agent-1', local: true }, { id: 'agent-a' });
+    trackResident('agent-1', fakeActivation('child-9', disposeA), 'run-a');
+    const tool = createCloseSubagentTool({ ctx: {} as never });
+    const closingA = tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never);
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'agent-1', local: true }, { id: 'agent-b' });
+    trackResident('agent-1', fakeActivation('child-9', disposeB), 'run-b');
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+    expect(disposeB).toHaveBeenCalledTimes(1);
+    releaseA();
+    await expect(closingA).resolves.toEqual({ closed: true });
+    expect(disposeA).toHaveBeenCalledTimes(1);
+    expect(disposeB).toHaveBeenCalledTimes(1);
   });
 });

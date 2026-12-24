@@ -7,51 +7,230 @@
  * The registry is shared by the main entry and the settings bridge entry in the
  * same host process. It cannot survive a host restart: after restart a child is
  * cold rather than resident, so close_subagent reports it as untracked.
+ *
+ * Host lifecycle events identify one residency epoch by `runId` (both DSH
+ * 0.3.0-rc.4 and 0.4.0-alpha.1 publish it on `subagent/start` and
+ * `subagent/end`) and local disposal by the exact Agent identity. The durable
+ * child id alone is never enough to overwrite a newer activation.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent';
 
 /** Outcome of releasing one tracked activation. */
 export type ResidentCloseOutcome = 'closed' | 'not-tracked' | 'unauthorized';
 
-/** One live activation receipt plus the exact direct parent that created it. */
-interface LiveResidentHandle {
+/** Identity shared by one host residency epoch's start/end pair. */
+export interface ResidentRunInfo {
+  readonly runId: string;
+  readonly id: string;
+  readonly parentSessionId: string;
+  readonly local?: boolean;
+}
+
+/** One in-flight startActivation call collecting the host epoch it creates. */
+export interface ResidentActivationCapture {
   readonly parentId: string;
+  readonly childId?: string;
+  runId?: string;
+}
+
+interface LifecycleRun {
+  readonly runId: string;
+  readonly childId: string;
+  readonly parentId: string;
+  readonly agent?: object;
+  ended: boolean;
+}
+
+interface LiveResidentHandle {
+  readonly kind: 'live';
+  readonly parentId: string;
+  readonly childId: string;
   readonly activation: SubagentActivation;
-  readonly ended: false;
+  readonly runId?: string;
+  readonly agent?: object;
 }
 
 /** A lifecycle-ended activation retained so repeated close calls stay idempotent. */
 interface EndedResidentHandle {
+  readonly kind: 'ended';
   readonly parentId: string;
-  readonly ended: true;
+  readonly childId: string;
+  readonly runId?: string;
 }
 
 type ResidentHandle = LiveResidentHandle | EndedResidentHandle;
 
 const MAX_ENDED_HANDLES = 512;
-const handles = new Map<string, ResidentHandle>();
-const closing = new Map<string, Promise<void>>();
+const MAX_LIFECYCLE_RUNS = 1024;
 
-/** Record an ended activation and bound retained tombstones. */
-function rememberEnded(childId: string, parentId: string): void {
+const handles = new Map<string, ResidentHandle>();
+const attempts = new WeakMap<LiveResidentHandle, Promise<'closed'>>();
+let pendingByRun = new Map<string, Promise<'closed'>>();
+let runs = new Map<string, LifecycleRun>();
+let latestRunByChild = new Map<string, { readonly runId: string; readonly parentId: string }>();
+let agentRuns = new WeakMap<object, LifecycleRun>();
+const captureStorage = new AsyncLocalStorage<ResidentActivationCapture>();
+
+function rememberEnded(childId: string, parentId: string, runId?: string): void {
   handles.delete(childId);
-  handles.set(childId, { parentId, ended: true });
+  handles.set(childId, {
+    kind: 'ended',
+    parentId,
+    childId,
+    ...(runId === undefined ? {} : { runId }),
+  });
   let ended = 0;
-  for (const entry of handles.values()) if (entry.ended) ended += 1;
+  for (const entry of handles.values()) if (entry.kind === 'ended') ended += 1;
   if (ended <= MAX_ENDED_HANDLES) return;
   for (const [id, entry] of handles) {
-    if (!entry.ended) continue;
+    if (entry.kind !== 'ended') continue;
     handles.delete(id);
     ended -= 1;
     if (ended <= MAX_ENDED_HANDLES) break;
   }
 }
 
+function rememberBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value as K | undefined;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function markRunEnded(run: LifecycleRun): void {
+  run.ended = true;
+  rememberBounded(runs, run.runId, run, MAX_LIFECYCLE_RUNS);
+  const current = handles.get(run.childId);
+  if (current === undefined || current.kind === 'ended') return;
+  if (current.runId === undefined || current.runId !== run.runId) return;
+  if (current.parentId !== run.parentId) return;
+  rememberEnded(run.childId, current.parentId, current.runId);
+}
+
+/** Create a capture context for one startActivation call. */
+export function createActivationCapture(parentId: string, childId?: string): ResidentActivationCapture {
+  return {
+    parentId: String(parentId),
+    ...(childId === undefined ? {} : { childId: String(childId) }),
+  };
+}
+
+/** Run one startActivation call so its host start event binds the exact epoch. */
+export function runWithActivationCapture<T>(
+  capture: ResidentActivationCapture,
+  start: () => Promise<T>,
+): Promise<T> {
+  return captureStorage.run(capture, start);
+}
+
+/** Drop an uncommitted capture after startActivation failed before returning a receipt. */
+export function discardActivationCapture(capture: ResidentActivationCapture): void {
+  const runId = capture.runId;
+  if (runId === undefined) return;
+  const run = runs.get(runId);
+  runs.delete(runId);
+  const childId = run?.childId ?? capture.childId;
+  if (childId !== undefined && latestRunByChild.get(childId)?.runId === runId) latestRunByChild.delete(childId);
+  if (run?.agent !== undefined) agentRuns.delete(run.agent);
+}
+
+/** Observe one published host subagent epoch. */
+export function noteSubagentStart(info: ResidentRunInfo, agent?: unknown): void {
+  const runId = String(info.runId);
+  const childId = String(info.id);
+  const parentId = String(info.parentSessionId);
+  const capture = captureStorage.getStore();
+  if (
+    capture !== undefined
+    && capture.runId === undefined
+    && capture.parentId === parentId
+    && (capture.childId === undefined || capture.childId === childId)
+  ) {
+    capture.runId = runId;
+  }
+  const known = runs.get(runId);
+  // A stale/duplicate start for an epoch already observed ending must never
+  // reset its ended state or displace a newer same-id activation.
+  if (known?.ended === true) return;
+  const existing = handles.get(childId);
+  if (existing !== undefined && existing.runId !== runId) handles.delete(childId);
+  const agentRef = (typeof agent === 'object' && agent !== null) || typeof agent === 'function'
+    ? agent
+    : undefined;
+  const run: LifecycleRun = {
+    runId,
+    childId,
+    parentId,
+    ...(agentRef === undefined ? {} : { agent: agentRef }),
+    ended: false,
+  };
+  rememberBounded(runs, runId, run, MAX_LIFECYCLE_RUNS);
+  rememberBounded(latestRunByChild, childId, { runId, parentId }, MAX_LIFECYCLE_RUNS);
+  if (run.agent !== undefined) agentRuns.set(run.agent, run);
+}
+
+/** Observe one ended host subagent epoch. */
+export function noteSubagentEnd(info: ResidentRunInfo): void {
+  const runId = String(info.runId);
+  const existing = runs.get(runId);
+  const run: LifecycleRun = existing === undefined
+    ? {
+      runId,
+      childId: String(info.id),
+      parentId: String(info.parentSessionId),
+      ended: true,
+    }
+    : { ...existing, ended: true };
+  // Preserve the exact-agent mapping for late disposed events.
+  if (existing?.agent !== undefined) agentRuns.set(existing.agent, run);
+  markRunEnded(run);
+}
+
+/** Observe one exact disposed Agent; only an epoch observed at start matches. */
+export function noteAgentDisposed(agent: unknown): void {
+  if (typeof agent !== 'object' || agent === null) return;
+  const run = agentRuns.get(agent);
+  if (run === undefined || run.ended) return;
+  markRunEnded(run);
+}
+
 /** Retain the activation receipt of one continuable child for later release. */
-export function trackResident(parentId: string, activation: SubagentActivation): void {
+export function trackResident(parentId: string, activation: SubagentActivation, runId?: string): void {
   const childId = String(activation.childId);
+  const parent = String(parentId);
+  if (runId !== undefined) {
+    const key = String(runId);
+    const run = runs.get(key);
+    if (run !== undefined && (run.childId !== childId || run.parentId !== parent)) return;
+    const latest = latestRunByChild.get(childId);
+    if (latest !== undefined && latest.runId !== key) return;
+    if (run?.ended === true) {
+      rememberEnded(childId, parent, key);
+      return;
+    }
+    const current = handles.get(childId);
+    if (current?.kind === 'live' && current.runId !== undefined && current.runId !== key) return;
+    handles.delete(childId);
+    handles.set(childId, {
+      kind: 'live',
+      parentId: parent,
+      childId,
+      activation,
+      runId: key,
+      ...(run?.agent === undefined ? {} : { agent: run.agent }),
+    });
+    return;
+  }
+  // An unverified legacy receipt must not overwrite an identified host epoch.
+  if (latestRunByChild.has(childId)) return;
+  const current = handles.get(childId);
+  if (current?.kind === 'live' && current.runId !== undefined) return;
   handles.delete(childId);
-  handles.set(childId, { parentId, activation, ended: false });
+  handles.set(childId, { kind: 'live', parentId: parent, childId, activation });
 }
 
 /**
@@ -60,11 +239,10 @@ export function trackResident(parentId: string, activation: SubagentActivation):
  */
 export function markResidentEnded(childId: string, activation?: SubagentActivation): void {
   const key = String(childId);
-  if (closing.has(key)) return;
   const entry = handles.get(key);
-  if (entry === undefined || entry.ended) return;
+  if (entry === undefined || entry.kind === 'ended') return;
   if (activation !== undefined && entry.activation !== activation) return;
-  rememberEnded(key, entry.parentId);
+  rememberEnded(key, entry.parentId, entry.runId);
 }
 
 /** Drop a receipt without retaining an ended tombstone. */
@@ -73,57 +251,72 @@ export function forgetResident(childId: string): void {
 }
 
 /**
- * Forget an ended receipt when a later activation of the same child id starts.
- * A cold resume is then untracked again rather than closing its predecessor.
+ * Forget an ended receipt when no newer activation was observed through
+ * lifecycle events; an observed start already replaces the entry itself.
  */
 export function supersedeResident(childId: string): void {
   const key = String(childId);
-  if (closing.has(key)) return;
   const entry = handles.get(key);
-  if (entry?.ended === true) handles.delete(key);
+  if (entry?.kind === 'ended') handles.delete(key);
 }
 
 /**
  * Release one tracked activation by durable child id.
  *
  * A target started by another plugin or before a host restart is untracked; a
- * target recorded under a different direct parent is unauthorized. The live
- * receipt is retained until disposal succeeds, so a failed teardown can be
- * retried; an activation that already ended is reported closed idempotently.
+ * target recorded under a different direct parent is unauthorized. The first
+ * disposal rejection is reported truthfully. A later close reports only what
+ * the lifecycle proves: ended activations (including a host teardown that
+ * emitted its end edge before rejecting the cached closing promise) close
+ * idempotently, while a live activation whose teardown failed without ending
+ * stays retryable.
  */
 export async function closeResident(parentId: string, childId: string): Promise<ResidentCloseOutcome> {
   const key = String(childId);
   const handle = handles.get(key);
-  if (handle === undefined) {
-    const pending = closing.get(key);
-    if (pending !== undefined) {
-      await pending;
-      return 'closed';
-    }
-    return 'not-tracked';
+  if (handle === undefined) return 'not-tracked';
+  if (handle.parentId !== String(parentId)) return 'unauthorized';
+  if (handle.kind === 'ended') {
+    const pending = handle.runId === undefined ? undefined : pendingByRun.get(handle.runId);
+    if (pending !== undefined) await pending;
+    return 'closed';
   }
-  if (handle.parentId !== parentId) return 'unauthorized';
-  if (handle.ended) return 'closed';
 
-  const pending = closing.get(key);
+  const pending = attempts.get(handle);
   if (pending !== undefined) {
     await pending;
     return 'closed';
   }
 
-  const disposal = Promise.resolve().then(() => handle.activation.dispose());
-  closing.set(key, disposal);
-  try {
-    await disposal;
-    rememberEnded(key, handle.parentId);
-    return 'closed';
-  } finally {
-    closing.delete(key);
-  }
+  let resolveAttempt!: (value: 'closed') => void;
+  let rejectAttempt!: (reason?: unknown) => void;
+  const attempt = new Promise<'closed'>((resolve, reject) => {
+    resolveAttempt = resolve;
+    rejectAttempt = reject;
+  });
+  attempts.set(handle, attempt);
+  if (handle.runId !== undefined) pendingByRun.set(handle.runId, attempt);
+  void (async () => {
+    try {
+      await handle.activation.dispose();
+      if (handles.get(key) === handle) rememberEnded(key, handle.parentId, handle.runId);
+      resolveAttempt('closed');
+    } catch (error) {
+      rejectAttempt(error);
+    } finally {
+      attempts.delete(handle);
+      if (handle.runId !== undefined && pendingByRun.get(handle.runId) === attempt) pendingByRun.delete(handle.runId);
+    }
+  })();
+  await attempt;
+  return 'closed';
 }
 
 /** Drop every receipt; used by tests and by plugin unload. */
 export function clearResidentHandles(): void {
   handles.clear();
-  closing.clear();
+  pendingByRun = new Map<string, Promise<'closed'>>();
+  runs = new Map<string, LifecycleRun>();
+  latestRunByChild = new Map<string, { readonly runId: string; readonly parentId: string }>();
+  agentRuns = new WeakMap<object, LifecycleRun>();
 }

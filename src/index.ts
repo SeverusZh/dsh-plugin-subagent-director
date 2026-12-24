@@ -27,7 +27,7 @@ import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 
 import { createDelegationTool } from './delegation-tool.js';
 import { CLOSE_SUBAGENT_TOOL_NAME, createCloseSubagentTool } from './close-tool.js';
-import { markResidentEnded, supersedeResident, clearResidentHandles } from './resident-handles.js';
+import { noteAgentDisposed, noteSubagentEnd, noteSubagentStart, clearResidentHandles } from './resident-handles.js';
 import { applyCardPromptSection } from './card-prompt.js';
 import { CARD_SERVICE_NAME, CardService } from './card-store.js';
 import { applyGuidance } from './guidance.js';
@@ -455,15 +455,19 @@ export async function apply(ctx: Context, config: import('./config.js').Director
   // idempotent. Layered mode keeps the card fact itself for the child session
   // lifetime; only the legacy path still drops an ephemeral binding here.
   ctx.on('agent/disposed', ({ agent }) => {
-    markResidentEnded(String(agent.id));
+    noteAgentDisposed(agent);
     // Layered mode keeps the child's card fact for the session lifetime; only
     // the legacy path still drops an ephemeral binding on disposal.
     if (!layered) void cards.endBinding(String(agent.id), { onlyEphemeral: true }).catch(() => {});
-  });
-  // A cold resume starts a new activation of the same durable child id; it is
-  // not covered by the predecessor receipt, so clear the ended marker.
+  }, { global: true });
+  // Host lifecycle edges carry the unique residency epoch id; a cold resume
+  // supersedes the predecessor receipt for that durable child id.
   ctx.on('subagent/start', (info) => {
-    supersedeResident(String(info.id));
+    const agents = ctx.get('agents') as { get?(id: string): Agent | undefined } | undefined;
+    noteSubagentStart(info, agents?.get?.(String(info.id)));
+  }, { global: true });
+  ctx.on('subagent/end', (info) => {
+    noteSubagentEnd(info);
   }, { global: true });
   ctx.effect(() => () => clearResidentHandles(), 'subagent-director: resident receipts');
 
