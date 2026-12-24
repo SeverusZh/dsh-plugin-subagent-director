@@ -70,6 +70,7 @@ let pendingByRun = new Map<string, Promise<'closed'>>();
 let runs = new Map<string, LifecycleRun>();
 let latestRunByChild = new Map<string, { readonly runId: string; readonly parentId: string }>();
 let agentRuns = new WeakMap<object, LifecycleRun>();
+let lifecycleObserved = false;
 const captureStorage = new AsyncLocalStorage<ResidentActivationCapture>();
 
 function rememberEnded(childId: string, parentId: string, runId?: string): void {
@@ -140,9 +141,14 @@ export function discardActivationCapture(capture: ResidentActivationCapture): vo
 
 /** Observe one published host subagent epoch. */
 export function noteSubagentStart(info: ResidentRunInfo, agent?: unknown): void {
+  lifecycleObserved = true;
   const runId = String(info.runId);
   const childId = String(info.id);
   const parentId = String(info.parentSessionId);
+  // A start for an already observed epoch is a duplicate/replay; it must
+  // neither rebind a capture nor reset ended state nor displace a newer
+  // same-id activation.
+  if (runs.has(runId)) return;
   const capture = captureStorage.getStore();
   if (
     capture !== undefined
@@ -152,12 +158,14 @@ export function noteSubagentStart(info: ResidentRunInfo, agent?: unknown): void 
   ) {
     capture.runId = runId;
   }
-  const known = runs.get(runId);
-  // A stale/duplicate start for an epoch already observed ending must never
-  // reset its ended state or displace a newer same-id activation.
-  if (known?.ended === true) return;
   const existing = handles.get(childId);
-  if (existing !== undefined && existing.runId !== runId) handles.delete(childId);
+  if (existing !== undefined && existing.runId !== runId) {
+    // A newer start may be recorded while the previous live receipt is kept
+    // until the newer startActivation returns its own receipt. A close in
+    // flight cannot outlive its activation, and an ended tombstone is already
+    // superseded, so those are removed immediately.
+    if (existing.kind === 'ended' || attempts.has(existing)) handles.delete(childId);
+  }
   const agentRef = (typeof agent === 'object' && agent !== null) || typeof agent === 'function'
     ? agent
     : undefined;
@@ -175,6 +183,7 @@ export function noteSubagentStart(info: ResidentRunInfo, agent?: unknown): void 
 
 /** Observe one ended host subagent epoch. */
 export function noteSubagentEnd(info: ResidentRunInfo): void {
+  lifecycleObserved = true;
   const runId = String(info.runId);
   const existing = runs.get(runId);
   const run: LifecycleRun = existing === undefined
@@ -193,6 +202,7 @@ export function noteSubagentEnd(info: ResidentRunInfo): void {
 /** Observe one exact disposed Agent; only an epoch observed at start matches. */
 export function noteAgentDisposed(agent: unknown): void {
   if (typeof agent !== 'object' || agent === null) return;
+  lifecycleObserved = true;
   const run = agentRuns.get(agent);
   if (run === undefined || run.ended) return;
   markRunEnded(run);
@@ -205,15 +215,23 @@ export function trackResident(parentId: string, activation: SubagentActivation, 
   if (runId !== undefined) {
     const key = String(runId);
     const run = runs.get(key);
-    if (run !== undefined && (run.childId !== childId || run.parentId !== parent)) return;
     const latest = latestRunByChild.get(childId);
-    if (latest !== undefined && latest.runId !== key) return;
-    if (run?.ended === true) {
+    // A delayed receipt is valid only while the bounded lifecycle history
+    // still proves this exact epoch is both known and the current generation
+    // of this durable child id. Missing/evicted history is uncertainty, not
+    // proof of a closeable activation.
+    if (run === undefined || latest === undefined) return;
+    if (run.childId !== childId || run.parentId !== parent) return;
+    if (latest.runId !== key || latest.parentId !== parent) return;
+    const current = handles.get(childId);
+    if (run.ended === true) {
+      if (current?.kind === 'ended' && current.runId === key) return;
+      if (current?.kind === 'live' && current.runId !== key) return;
       rememberEnded(childId, parent, key);
       return;
     }
-    const current = handles.get(childId);
-    if (current?.kind === 'live' && current.runId !== undefined && current.runId !== key) return;
+    if (current?.runId === key) return;
+    if (current?.kind === 'live' && attempts.has(current)) return;
     handles.delete(childId);
     handles.set(childId, {
       kind: 'live',
@@ -221,15 +239,15 @@ export function trackResident(parentId: string, activation: SubagentActivation, 
       childId,
       activation,
       runId: key,
-      ...(run?.agent === undefined ? {} : { agent: run.agent }),
+      ...(run.agent === undefined ? {} : { agent: run.agent }),
     });
     return;
   }
-  // An unverified legacy receipt must not overwrite an identified host epoch.
-  if (latestRunByChild.has(childId)) return;
-  const current = handles.get(childId);
-  if (current?.kind === 'live' && current.runId !== undefined) return;
-  handles.delete(childId);
+  // Without an identified lifecycle epoch, an unverified legacy receipt may
+  // register only on a clean slate; it must never replace an existing receipt
+  // (live or ended) or run after any host lifecycle history was observed.
+  if (lifecycleObserved) return;
+  if (handles.has(childId) || latestRunByChild.has(childId)) return;
   handles.set(childId, { kind: 'live', parentId: parent, childId, activation });
 }
 
@@ -319,4 +337,5 @@ export function clearResidentHandles(): void {
   runs = new Map<string, LifecycleRun>();
   latestRunByChild = new Map<string, { readonly runId: string; readonly parentId: string }>();
   agentRuns = new WeakMap<object, LifecycleRun>();
+  lifecycleObserved = false;
 }

@@ -187,6 +187,22 @@ describe('createCloseSubagentTool', () => {
     expect(dispose).not.toHaveBeenCalled();
   });
 
+  it('rejects a late evicted receipt instead of closing through it', async () => {
+    const dispose = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-evicted', parentSessionId: 'agent-1', local: true });
+    noteSubagentEnd({ runId: 'run-a', id: 'child-evicted', parentSessionId: 'agent-1', local: true });
+    noteSubagentStart({ runId: 'run-b', id: 'child-evicted', parentSessionId: 'agent-1', local: true });
+    for (let index = 0; index < 1024; index += 1) {
+      noteSubagentStart({ runId: `run-${index}`, id: `other-${index}`, parentSessionId: 'agent-1', local: true });
+    }
+    trackResident('agent-1', fakeActivation('child-evicted', dispose), 'run-a');
+    const tool = createCloseSubagentTool({ ctx: {} as never });
+    await expect(tool.execute({ subagent_id: 'child-evicted' }, { agent: { id: 'agent-1' } } as never)).rejects.toThrow(
+      /cannot release "child-evicted"/,
+    );
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
   it('rejects an untracked target instead of claiming a release', async () => {
     const tool = createCloseSubagentTool({ ctx: {} as never });
     await expect(tool.execute({ subagent_id: 'other' }, { agent: { id: 'agent-1' } } as never)).rejects.toThrow(

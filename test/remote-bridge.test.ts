@@ -702,6 +702,24 @@ describe('dispatchSubagentClose', () => {
     expect(disposeB).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects a late evicted receipt with subagent-not-tracked', async () => {
+    const dispose = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-evicted', parentSessionId: 'parent-1', local: true });
+    noteSubagentEnd({ runId: 'run-a', id: 'child-evicted', parentSessionId: 'parent-1', local: true });
+    noteSubagentStart({ runId: 'run-b', id: 'child-evicted', parentSessionId: 'parent-1', local: true });
+    for (let index = 0; index < 1024; index += 1) {
+      noteSubagentStart({ runId: `run-${index}`, id: `other-${index}`, parentSessionId: 'parent-1', local: true });
+    }
+    trackResident('parent-1', activation('child-evicted', dispose), 'run-a');
+    const result = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-evicted',
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('subagent-not-tracked');
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
   it('rejects with bad-request for a malformed payload', async () => {
     const result = await dispatchSubagentClose(closeDeps() as never, { parentSessionId: 'p' });
     expect(result.ok).toBe(false);

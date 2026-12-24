@@ -52,6 +52,12 @@ function endRun(runId: string, id: string, parent = 'parent-1'): void {
   noteSubagentEnd(runInfo(runId, id, parent));
 }
 
+function startOtherChildren(count: number, prefix = 'other'): void {
+  for (let index = 0; index < count; index += 1) {
+    startRun(`run-${prefix}-${index}`, `child-${prefix}-${index}`, 'parent-1');
+  }
+}
+
 describe('resident activation identities', () => {
   beforeEach(() => {
     clearResidentHandles();
@@ -330,5 +336,129 @@ describe('resident activation identities', () => {
     markResidentEnded('child-legacy');
     await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('closed');
     expect(dispose).not.toHaveBeenCalled();
+  });
+
+  it('rejects a late receipt after both lifecycle tables evicted its old epoch and B started', async () => {
+    const disposeA = vi.fn(async () => {});
+    const captureA = createActivationCapture('parent-1', 'child-1');
+    const activationA = await runWithActivationCapture(captureA, async () => {
+      startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
+      return fakeActivation('child-1', disposeA);
+    });
+    expect(captureA.runId).toBe('run-a');
+    endRun('run-a', 'child-1', 'parent-1');
+    // B cold-resumes the same durable child id without a plugin receipt.
+    startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
+    startOtherChildren(1024);
+    trackResident('parent-1', activationA, captureA.runId);
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+    expect(disposeA).not.toHaveBeenCalled();
+  });
+
+  it('keeps a still-active late receipt while its proof remains, and rejects after eviction', async () => {
+    const disposeKeep = vi.fn(async () => {});
+    const captureKeep = createActivationCapture('parent-1', 'child-keep');
+    const activationKeep = await runWithActivationCapture(captureKeep, async () => {
+      startRun('run-keep', 'child-keep', 'parent-1');
+      return fakeActivation('child-keep', disposeKeep);
+    });
+    startOtherChildren(1023, 'keep');
+    trackResident('parent-1', activationKeep, captureKeep.runId);
+    await expect(closeResident('parent-1', 'child-keep')).resolves.toBe('closed');
+    expect(disposeKeep).toHaveBeenCalledTimes(1);
+
+    clearResidentHandles();
+    const disposeDrop = vi.fn(async () => {});
+    const captureDrop = createActivationCapture('parent-1', 'child-drop');
+    const activationDrop = await runWithActivationCapture(captureDrop, async () => {
+      startRun('run-drop', 'child-drop', 'parent-1');
+      return fakeActivation('child-drop', disposeDrop);
+    });
+    startOtherChildren(1024, 'drop');
+    trackResident('parent-1', activationDrop, captureDrop.runId);
+    await expect(closeResident('parent-1', 'child-drop')).resolves.toBe('not-tracked');
+    expect(disposeDrop).not.toHaveBeenCalled();
+  });
+
+  it('preserves a registered B receipt when an older evicted receipt returns late', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
+    endRun('run-a', 'child-1', 'parent-1');
+    startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
+    trackResident('parent-1', fakeActivation('child-1', disposeB), 'run-b');
+    startOtherChildren(1024);
+    trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).toHaveBeenCalledTimes(1);
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an old late receipt on both sides of its eviction boundary when B started', async () => {
+    for (const otherStarts of [1022, 1023]) {
+      clearResidentHandles();
+      const disposeA = vi.fn(async () => {});
+      startRun('run-a', 'child-1', 'parent-1');
+      endRun('run-a', 'child-1', 'parent-1');
+      startRun('run-b', 'child-1', 'parent-1');
+      startOtherChildren(otherStarts);
+      trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
+      await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+      expect(disposeA).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not let a late legacy receipt replace B when both lack captured start identities', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    trackResident('parent-1', fakeActivation('child-legacy', disposeB));
+    trackResident('parent-1', fakeActivation('child-legacy', disposeA));
+    await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('closed');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).toHaveBeenCalledTimes(1);
+    await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('closed');
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a replayed start for a known active epoch after B became current', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
+    trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
+    startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
+    trackResident('parent-1', fakeActivation('child-1', disposeB), 'run-b');
+    // Old A start is replayed while A is known to be unended; B is current.
+    startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the registered live B when an unknown old start arrives first after B', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
+    trackResident('parent-1', fakeActivation('child-1', disposeB), 'run-b');
+    // The old A start is observed for the first time after B is current.
+    startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
+    await expect(closeResident('parent-2', 'child-1')).resolves.toBe('unauthorized');
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).toHaveBeenCalledTimes(1);
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
+  });
+
+  it('ignores a replayed active start before the newer receipt returns', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    startRun('run-a', 'child-1', 'parent-1');
+    startRun('run-b', 'child-1', 'parent-1');
+    startRun('run-a', 'child-1', 'parent-1');
+    trackResident('parent-1', fakeActivation('child-1', disposeB), 'run-b');
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).toHaveBeenCalledTimes(1);
   });
 });
