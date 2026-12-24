@@ -67,7 +67,7 @@ describe('card receipt record', () => {
     const session = sessionOf('child-1');
     expect(writeCardReceipt(session, receipt)).toEqual({ ok: true });
     const log = session.snapshotEvents();
-    expect(log.filter((event) => event.type === CARD_RECEIPT_RECORD_TYPE)).toHaveLength(1);
+    expect(log.filter((event) => (event.type as string) === CARD_RECEIPT_RECORD_TYPE)).toHaveLength(1);
     expect(log[0]?.data).toMatchObject({ cardId: 'alpha', systemPrompt: 'ALPHA ROLE' });
   });
 

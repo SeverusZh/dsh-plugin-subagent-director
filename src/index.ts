@@ -27,7 +27,7 @@ import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 
 import { createDelegationTool } from './delegation-tool.js';
 import { CLOSE_SUBAGENT_TOOL_NAME, createCloseSubagentTool } from './close-tool.js';
-import { forgetResident, clearResidentHandles } from './resident-handles.js';
+import { markResidentEnded, supersedeResident, clearResidentHandles } from './resident-handles.js';
 import { applyCardPromptSection } from './card-prompt.js';
 import { CARD_SERVICE_NAME, CardService } from './card-store.js';
 import { applyGuidance } from './guidance.js';
@@ -313,17 +313,15 @@ export async function apply(ctx: Context, config: import('./config.js').Director
     () => () => cards.dispose(),
     'subagent-director: card service',
   );
-  const storageDomain = (ctx as unknown as { get(name: string): unknown }).get('storageDomain') as
-    | DomainFacility
-    | undefined;
+  // SAFETY: storageDomain is an optional host service absent from the Context type when the package is not linked.
+  const storageDomain = (ctx as unknown as { get(name: string): DomainFacility | undefined }).get('storageDomain');
   if (storageDomain !== undefined) {
     cards.attachStorage(storageDomain);
   } else {
     cards.markUnavailable('the storage-domain service is not mounted in this deployment');
     ctx.inject(['storageDomain'], (child) => {
-      const facility = (child as unknown as { get(name: string): unknown }).get('storageDomain') as
-        | DomainFacility
-        | undefined;
+      // SAFETY: the injected child context resolves the same optional storageDomain service at runtime.
+      const facility = (child as unknown as { get(name: string): DomainFacility | undefined }).get('storageDomain');
       if (facility !== undefined) cards.attachStorage(facility);
     });
   }
@@ -452,16 +450,21 @@ export async function apply(ctx: Context, config: import('./config.js').Director
     'subagent-director: close_subagent tool',
   );
 
-  // A disposed child may have been released by its parent/teardown instead of
-  // close_subagent; always drop the stale resident receipt. Layered mode keeps
-  // the card fact itself for the child session lifetime; only the legacy path
-  // still drops an ephemeral binding here.
+  // A disposed child may have ended naturally or been released by its parent
+  // instead of close_subagent; retain an ended marker so closing it again is
+  // idempotent. Layered mode keeps the card fact itself for the child session
+  // lifetime; only the legacy path still drops an ephemeral binding here.
   ctx.on('agent/disposed', ({ agent }) => {
-    forgetResident(String(agent.id));
+    markResidentEnded(String(agent.id));
     // Layered mode keeps the child's card fact for the session lifetime; only
     // the legacy path still drops an ephemeral binding on disposal.
     if (!layered) void cards.endBinding(String(agent.id), { onlyEphemeral: true }).catch(() => {});
   });
+  // A cold resume starts a new activation of the same durable child id; it is
+  // not covered by the predecessor receipt, so clear the ended marker.
+  ctx.on('subagent/start', (info) => {
+    supersedeResident(String(info.id));
+  }, { global: true });
   ctx.effect(() => () => clearResidentHandles(), 'subagent-director: resident receipts');
 
   // ---- delegation tool registration ------------------------------------
@@ -666,12 +669,14 @@ export async function apply(ctx: Context, config: import('./config.js').Director
       refreshDirectorRestrictions();
     }, 0);
   };
+  // SAFETY: tools/change is emitted by the host tool registry; the listener signature is declared structurally.
   (ctx as unknown as { on(event: 'tools/change', listener: () => void): () => void }).on(
     'tools/change',
     () => { if (!refreshingRestrictions) scheduleDirectorRefresh(); },
   );
   // The Team tool provider adds per-agent tools without emitting tools/change,
   // so the Director allow-list is also recomputed from the logged mode change.
+  // SAFETY: session/event is a host event whose optional type field is checked before use.
   (ctx as unknown as {
     on(
       event: 'session/event',
@@ -722,6 +727,7 @@ export async function apply(ctx: Context, config: import('./config.js').Director
     'subagent-director: director lifecycle',
   );
 
+  // SAFETY: agent-preset/selected is emitted by the host preset registry with the documented two string arguments.
   const agentEvents = ctx as unknown as {
     on(
       event: 'agent-preset/selected',

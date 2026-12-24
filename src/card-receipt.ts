@@ -62,7 +62,7 @@ export interface CardReceiptReader {
 }
 
 interface ProjectionHandleLike {
-  stateOf(session: Session): unknown;
+  stateOf(session: Session): CardReceipt | null | undefined;
 }
 
 interface ProjectionRegistryLike {
@@ -72,7 +72,7 @@ interface ProjectionRegistryLike {
     stateVersion: number;
     init(header: unknown, inheritedEventCount: unknown): CardReceipt | null;
     apply(state: CardReceipt | null, event: SessionEvent): CardReceipt | null;
-  }): unknown;
+  }): Promise<ProjectionHandleLike> | ProjectionHandleLike;
 }
 
 /**
@@ -145,8 +145,8 @@ export function registerCardReceiptProjection(
       const registration = registry.register(definition);
       void Promise.resolve(registration).then(
         (registered) => {
-          if (typeof (registered as ProjectionHandleLike | undefined)?.stateOf === 'function') {
-            handle = registered as ProjectionHandleLike;
+          if (typeof registered?.stateOf === 'function') {
+            handle = registered;
           }
           markReady();
         },

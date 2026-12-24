@@ -13,7 +13,7 @@ import {
   createCloseSubagentParameters,
   createCloseSubagentTool,
 } from '../src/close-tool.js';
-import { clearResidentHandles, closeResident, forgetResident, trackResident } from '../src/resident-handles.js';
+import { clearResidentHandles, closeResident, forgetResident, markResidentEnded, supersedeResident, trackResident } from '../src/resident-handles.js';
 import { createCardService } from './card-fixtures.js';
 
 function fakeActivation(childId: string, dispose: () => Promise<void> = async () => {}): SubagentActivation {
@@ -65,6 +65,59 @@ describe('createCloseSubagentTool', () => {
       closed: true,
     });
     expect(dispose).toHaveBeenCalledTimes(1);
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes only the selected sibling activation', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    trackResident('agent-1', fakeActivation('child-a', disposeA));
+    trackResident('agent-1', fakeActivation('child-b', disposeB));
+    const tool = createCloseSubagentTool({ ctx: {} as never });
+
+    await expect(tool.execute({ subagent_id: 'child-a' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+    expect(disposeA).toHaveBeenCalledTimes(1);
+    expect(disposeB).not.toHaveBeenCalled();
+    await expect(tool.execute({ subagent_id: 'child-b' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats an activation that already ended as an idempotent close', async () => {
+    const dispose = vi.fn(async () => {});
+    trackResident('agent-1', fakeActivation('child-9', dispose));
+    markResidentEnded('child-9');
+    const tool = createCloseSubagentTool({ ctx: {} as never });
+
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+    expect(dispose).not.toHaveBeenCalled();
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+  });
+
+  it('keeps an ended marker unauthorized for another parent', async () => {
+    trackResident('agent-2', fakeActivation('child-9'));
+    markResidentEnded('child-9');
+    const tool = createCloseSubagentTool({ ctx: {} as never });
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).rejects.toThrow(
+      /is not a direct child of the calling agent/,
+    );
+  });
+
+  it('forgets an ended marker when a new activation of the same child starts', async () => {
+    trackResident('agent-1', fakeActivation('child-9'));
+    markResidentEnded('child-9');
+    supersedeResident('child-9');
+    const tool = createCloseSubagentTool({ ctx: {} as never });
     await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).rejects.toThrow(
       /cannot release "child-9"/,
     );
