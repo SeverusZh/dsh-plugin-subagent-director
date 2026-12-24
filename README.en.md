@@ -10,14 +10,14 @@
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen?style=flat-square&logo=node.js)](package.json)
 [![GitHub release](https://img.shields.io/github/v/release/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 [![GitHub stars](https://img.shields.io/github/stars/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1%20%7C%200.4.0--alpha.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 </div>
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **0.12.1** · [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.2-beta.0** · [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -284,16 +284,18 @@ The first two are **two separate namespaces**; do not confuse them when configur
 
 ## 🧩 兼容性 / Compatibility
 
-Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.3.0-rc.1"`**, all `@deepseek-ai/dsh-*` peers are `>=0.3.0-rc.1`, and only DSH 0.3.0-rc.1+ is supported:
+Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.3.0-rc.1 || >=0.4.0-alpha.1"`**, all `@deepseek-ai/dsh-*` peers declare the same range, and the existing DSH 0.3.0-rc.1+ compatibility support is preserved. `0.4.0-alpha.1` is a prerelease: the formal `0.4.0` release is not out yet, so this candidate is verified only against the published `0.4.0-alpha.1`; the regression baseline for this round is `0.3.0-rc.4`:
 
 | DSH version | Status |
 | --- | --- |
-| 0.3.0-rc.1 | ✅ Type checks, tests, build and module loading with the locked dependencies |
-| 0.3.0-rc.2 | ✅ An isolated host loaded the official Codex and Claude Code providers and checked tool visibility, prompt assembly and delegation routing |
+| 0.3.0-rc.1 | ✅ Historical: type checks, tests, build and module loading with the locked dependencies |
+| 0.3.0-rc.2 | ✅ Historical: an isolated host loaded the official Codex and Claude Code providers and checked tool visibility, prompt assembly and delegation routing |
+| 0.3.0-rc.4 | ✅ Installed this candidate in isolation; verified real-host loading, projections and close semantics, tools/settings/bridge, and uninstall cleanup (offline stand-ins, no model calls) |
+| 0.4.0-alpha.1 | ✅ Installed this candidate in isolation; verified real-host loading, projections and client snapshot, tools/settings/bridge, close semantics, and uninstall cleanup (offline stand-ins, no model calls) |
 
-> Only versions that were **actually run** are listed; untested versions are omitted.
+> Only versions that were **actually run** are listed; untested versions are omitted. `0.4.0-alpha.1` is a prerelease and does not claim verification against a formal `0.4.0` release.
 
-The rc.1 checks used its types and runtime modules without starting a separate profile. The rc.2 probe used a test execution manager and sent no requests to external models. DSH 0.2.x users should stay on **0.10.1**.
+DSH `0.4.0-alpha.1` itself requires Node.js **`^24.22.3 || >=26.13.1`** (verified here with Node.js 26.13.1); the plugin keeps `engines.node` at `>=22.19.0`. The `0.3.0-rc.1`/`rc.2` entries are historical records and were not re-run in this round; the `0.4.0-alpha.1` and `0.3.0-rc.4` checks use offline stand-ins and real host registration without sending requests to external models. DSH 0.2.x users should stay on **0.10.1**.
 
 ## 🛠️ 开发 / Develop
 

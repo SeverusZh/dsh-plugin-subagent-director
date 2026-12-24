@@ -71,7 +71,7 @@ operator they may grant an exact-version exemption with `dsh plugin allow-versio
 
 ### How to write the range
 
-Use an **open-ended `>=<lowest verified version>`** range. The current minimum is `>=0.3.0-rc.1`.
+Use an **open-ended `>=<lowest verified version>`** range. The current minimum is `>=0.3.0-rc.1`, joined with the explicit prerelease line `>=0.4.0-alpha.1`. That prerelease segment is spelled out because default npm semver does not match a 0.4.0 alpha prerelease with `>=0.3.0-rc.1`; DSH host checking uses `includePrerelease: true`, but npm/pnpm declarations still need to agree.
 
 - `^0.1.7-rc.1` only covers `0.1.x` in semver, so every host minor bump (e.g.
   0.2.0) re-opens the gate;

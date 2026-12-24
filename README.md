@@ -10,14 +10,14 @@
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen?style=flat-square&logo=node.js)](package.json)
 [![GitHub release](https://img.shields.io/github/v/release/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 [![GitHub stars](https://img.shields.io/github/stars/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1%20%7C%200.4.0--alpha.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 </div>
 
 **Subagent Director** 是一个 out-of-tree 的 DeepSeek Harness 插件，用于为 subagent 指定 LLM 供应商与模型，并通过「角色卡」打包固定系统提示词、persona 与委派分工。
 
-> **0.12.1** · [更新说明](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.2-beta.0** · [更新说明](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -259,16 +259,18 @@ DSH alpha.4 起，官方内置 subagent 的模型选择收敛到 `subagent-model
 
 ## 🧩 兼容性 / Compatibility
 
-DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines.dsh: ">=0.3.0-rc.1"`**，全部 `@deepseek-ai/dsh-*` peer 同步收敛到 `>=0.3.0-rc.1`，仅支持 DSH 0.3.0-rc.1 及以上：
+DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines.dsh: ">=0.3.0-rc.1 || >=0.4.0-alpha.1"`**，全部 `@deepseek-ai/dsh-*` peer 同步声明同一范围，保留 DSH `0.3.0-rc.1` 以来的兼容支持。`0.4.0-alpha.1` 是预发布版，正式 `0.4.0` 尚未发布，本候选只在已发布的 `0.4.0-alpha.1` 上验证；本轮回归基线为 `0.3.0-rc.4`：
 
 | DSH 版本 | 状态 |
 | --- | --- |
-| 0.3.0-rc.1 | ✅ 使用锁定依赖验证类型、测试、构建和模块加载 |
-| 0.3.0-rc.2 | ✅ 隔离宿主加载官方 Codex 和 Claude Code 提供方，验证工具可见性、提示词及委派路由 |
+| 0.3.0-rc.1 | ✅ 历史版本：使用锁定依赖验证类型、测试、构建和模块加载 |
+| 0.3.0-rc.2 | ✅ 历史版本：隔离宿主加载官方 Codex 和 Claude Code 提供方，验证工具可见性、提示词及委派路由 |
+| 0.3.0-rc.4 | ✅ 隔离安装本候选包，验证真实宿主加载、投影与关闭语义、工具/设置/桥接及卸载清理（离线替身，无模型调用） |
+| 0.4.0-alpha.1 | ✅ 隔离安装本候选包，验证真实宿主加载、投影与客户端快照、工具/设置/桥接、关闭语义及卸载清理（离线替身，无模型调用） |
 
-> 只列出**实际跑过**的版本；未实测的不列。
+> 只列出**实际跑过**的版本；未实测的不列。`0.4.0-alpha.1` 为预发布版，不能视为正式 `0.4.0` 的验证结论。
 
-rc.1 使用该版本的类型与运行时模块，未启动独立 profile。rc.2 的委派验证使用模拟执行管理器，未向外部模型发送请求。DSH 0.2.x 用户请停留在 **0.10.1**。
+DSH `0.4.0-alpha.1` 宿主自身要求 Node.js **`^24.22.3 || >=26.13.1`**，本轮实测使用 Node.js 26.13.1；插件 `engines.node` 保持 `>=22.19.0`。`0.3.0-rc.1`/`rc.2` 为历史实测记录，本轮未重跑；`0.4.0-alpha.1` 与 `0.3.0-rc.4` 的验证使用离线替身和真实宿主注册，未向外部模型发送请求。DSH 0.2.x 用户请停留在 **0.10.1**。
 
 ## 🛠️ 开发 / Develop
 
