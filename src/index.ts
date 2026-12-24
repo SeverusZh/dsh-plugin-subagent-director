@@ -272,7 +272,7 @@ export const name = 'subagent-director';
 
 export const inject = ['tools', 'subagents', 'llm', 'settings'];
 
-export function apply(ctx: Context, config: import('./config.js').DirectorConfig & DirectorSettingsHandles) {
+export async function apply(ctx: Context, config: import('./config.js').DirectorConfig & DirectorSettingsHandles): Promise<void> {
   const backgroundMode = config.backgroundMode ?? 'one-shot';
   const toolName = config.toolName ?? 'subagent_role';
   const providerName = config.subagentProvider ?? 'spawn';
@@ -330,6 +330,7 @@ export function apply(ctx: Context, config: import('./config.js').DirectorConfig
   // The active child prompt is keyed by the child session id reserved before
   // startActivation, so it applies to exactly that child and survives edits.
   const cardReceipts = registerCardReceiptProjection(ctx, (message) => ctx.logger.warn('[' + name + '] ' + message));
+  await cardReceipts.ready;
   applyCardPromptSection(ctx, {
     boundText: (sessionId) => cards.bindingText(sessionId),
     ...(layered

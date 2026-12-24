@@ -57,6 +57,8 @@ export interface CardReceiptWriteResult {
 export interface CardReceiptReader {
   /** Receipt recorded in one session log, or undefined when none is known yet. */
   receiptOf(session: Session): CardReceipt | undefined;
+  /** Resolves once registration has either yielded a handle or degraded. */
+  readonly ready: Promise<void>;
 }
 
 interface ProjectionHandleLike {
@@ -112,9 +114,20 @@ export function registerCardReceiptProjection(
   audit?: (message: string) => void,
 ): CardReceiptReader {
   let handle: ProjectionHandleLike | undefined;
+  let markReady: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
+  const fail = (error: unknown): void => {
+    audit?.(
+      'card receipt projection was not registered: ' +
+        (error instanceof Error ? error.message : String(error)),
+    );
+  };
   const registry = ctx.get('sessionProjections') as ProjectionRegistryLike | undefined;
   if (registry?.register === undefined) {
     audit?.('no session projection registry is mounted; card receipts resolve through bindings and committed text');
+    markReady();
   } else {
     const definition = {
       key: CARD_RECEIPT_PROJECTION_KEY,
@@ -129,27 +142,26 @@ export function registerCardReceiptProjection(
       },
     };
     try {
-      void Promise.resolve(registry.register(definition)).then(
+      const registration = registry.register(definition);
+      void Promise.resolve(registration).then(
         (registered) => {
           if (typeof (registered as ProjectionHandleLike | undefined)?.stateOf === 'function') {
             handle = registered as ProjectionHandleLike;
           }
+          markReady();
         },
         (error: unknown) => {
-          audit?.(
-            'card receipt projection was not registered: ' +
-              (error instanceof Error ? error.message : String(error)),
-          );
+          fail(error);
+          markReady();
         },
       );
     } catch (error) {
-      audit?.(
-        'card receipt projection was not registered: ' +
-          (error instanceof Error ? error.message : String(error)),
-      );
+      fail(error);
+      markReady();
     }
   }
   return {
+    ready,
     receiptOf(session: Session): CardReceipt | undefined {
       if (handle === undefined) return undefined;
       try {

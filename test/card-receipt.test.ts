@@ -51,7 +51,7 @@ async function projectionHarness() {
         : undefined,
   } as never;
   const reader = registerCardReceiptProjection(ctx, (message) => audits.push(message));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await reader.ready;
   return {
     reader,
     definition: () => definition,
@@ -110,10 +110,22 @@ describe('card receipt projection', () => {
     expect(harness.reader.receiptOf(sessionOf('child-1'))).toBeUndefined();
   });
 
-  it('audits an absent projection registry', () => {
+  it('audits an absent projection registry and still settles readiness', async () => {
     const audits: string[] = [];
     const reader = registerCardReceiptProjection({ get: () => undefined } as never, (message) => audits.push(message));
+    await expect(reader.ready).resolves.toBeUndefined();
     expect(reader.receiptOf(sessionOf('child-1'))).toBeUndefined();
     expect(audits.some((message) => message.includes('projection registry'))).toBe(true);
+  });
+
+  it('settles readiness and audits when registration rejects', async () => {
+    const audits: string[] = [];
+    const reader = registerCardReceiptProjection(
+      { get: () => ({ register: () => Promise.reject(new Error('projection unavailable')) }) } as never,
+      (message) => audits.push(message),
+    );
+    await expect(reader.ready).resolves.toBeUndefined();
+    expect(reader.receiptOf(sessionOf('child-1'))).toBeUndefined();
+    expect(audits.some((message) => message.includes('projection unavailable'))).toBe(true);
   });
 });

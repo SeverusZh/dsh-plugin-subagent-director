@@ -24,8 +24,10 @@
 import { describe, it, expect } from 'vitest';
 import type { ConversationNode } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client';
+import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client';
 import {
+  chatTranscriptNodes,
   formatModelRef,
   isAddressedSubagent,
   isContinuableChild,
@@ -140,6 +142,37 @@ describe('latestSubagentModel', () => {
     );
     // only the assistant with provenance is considered; the last assistant (empty) is skipped
     expect(result).toEqual({ found: true, provider: 'early', model: 'model-x' });
+  });
+});
+
+describe('chatTranscriptNodes', () => {
+  it('reads the DSH 0.3 legacy node slice when present', () => {
+    const nodes = [assistant({ providerMetadata: { provider: 'legacy-p', model: 'legacy-m' } })];
+    const chat = { legacy: { nodes } } as unknown as ChatSnapshot;
+    expect(chatTranscriptNodes(chat)).toBe(nodes);
+  });
+
+  it('collects DSH 0.4 finalized assistant nodes from the keyed node store in anchor order', () => {
+    const late = assistant({ seq: 5, providerMetadata: { provider: 'p', model: 'late' } });
+    const early = assistant({ seq: 2, providerMetadata: { provider: 'p', model: 'early' } });
+    const chat = {
+      nodes: {
+        values: () => [
+          { kind: 'assistant-step', anchorSeq: 9, data: { finalNode: late } },
+          { kind: 'assistant-step', anchorSeq: 3, data: { finalNode: early } },
+          { kind: 'user', anchorSeq: 1, data: { kind: 'user' } },
+        ],
+      },
+    } as unknown as ChatSnapshot;
+    const nodes = chatTranscriptNodes(chat);
+    expect(nodes).toEqual([early, late]);
+    expect(latestSubagentModel({ nodes })).toEqual({ found: true, provider: 'p', model: 'late' });
+  });
+
+  it('degrades to an empty list for absent or old snapshots', () => {
+    expect(chatTranscriptNodes(undefined)).toEqual([]);
+    expect(chatTranscriptNodes({} as ChatSnapshot)).toEqual([]);
+    expect(chatTranscriptNodes({ nodes: {} } as unknown as ChatSnapshot)).toEqual([]);
   });
 });
 
