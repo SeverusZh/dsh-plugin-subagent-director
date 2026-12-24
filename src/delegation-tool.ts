@@ -758,7 +758,8 @@ export function createDelegationTool(options: {
         }
         started = true;
         if (transportProvider.continuable === true) {
-          trackResident(String(parent.id), activation, capture.runId);
+          const agents = ctx.get('agents') as { get?(id: string): Agent | undefined } | undefined;
+          trackResident(String(parent.id), activation, capture.runId, agents?.get?.(String(activation.childId)));
         }
         await noteCardUse();
         if (transportProvider.continuable === true) {

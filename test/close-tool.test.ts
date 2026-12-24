@@ -167,6 +167,64 @@ describe('createCloseSubagentTool', () => {
     expect(service.binding('child-9')).toBeUndefined();
   });
 
+  it('refuses an unresolved conflict without disposing either target or clearing the card binding', async () => {
+    const { service } = createCardService();
+    await service.ready();
+    await service.beginBinding({ sessionId: 'child-9', cardId: 'a', cardName: 'A' });
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'agent-1', local: true }, { id: 'agent-a' });
+    trackResident('agent-1', fakeActivation('child-9', disposeA), 'run-a');
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'agent-1', local: true }, { id: 'agent-b' });
+    const tool = createCloseSubagentTool({ ctx: {} as never, cards: service });
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).rejects.toThrow(
+      /cannot release "child-9"/,
+    );
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).not.toHaveBeenCalled();
+    expect(service.binding('child-9')).toBeDefined();
+  });
+
+  it('refuses a cross-parent unresolved conflict for both callers without disposal', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'agent-1', local: true }, { id: 'agent-a' });
+    trackResident('agent-1', fakeActivation('child-9', disposeA), 'run-a');
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'agent-2', local: true }, { id: 'agent-b' });
+    const tool = createCloseSubagentTool({ ctx: {} as never });
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).rejects.toThrow(
+      /cannot release "child-9"/,
+    );
+    await expect(tool.execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-2' } } as never)).rejects.toThrow(
+      /cannot release "child-9"/,
+    );
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).not.toHaveBeenCalled();
+  });
+
+  it('uses the exact public Agent to resolve a conflict and refuses a mismatched Agent', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    const agentA = { id: 'agent-a' };
+    const agentB = { id: 'agent-b' };
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'agent-1', local: true }, agentA);
+    trackResident('agent-1', fakeActivation('child-9', disposeA), 'run-a');
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'agent-1', local: true }, agentB);
+    const toolFor = (live: unknown) => createCloseSubagentTool({
+      ctx: { get: (name: string) => (name === 'agents' ? { get: (id: string) => (id === 'child-9' ? live : undefined) } : undefined) } as never,
+    });
+    await expect(toolFor(agentB).execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).rejects.toThrow(
+      /cannot release "child-9"/,
+    );
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).not.toHaveBeenCalled();
+    await expect(toolFor(agentA).execute({ subagent_id: 'child-9' }, { agent: { id: 'agent-1' } } as never)).resolves.toEqual({
+      closed: true,
+    });
+    expect(disposeA).toHaveBeenCalledTimes(1);
+    expect(disposeB).not.toHaveBeenCalled();
+  });
+
   it('forgets a receipt after the host disposes the child', async () => {
     trackResident('agent-1', fakeActivation('child-9'));
     forgetResident('child-9');

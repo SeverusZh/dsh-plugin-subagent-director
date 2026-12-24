@@ -44,6 +44,8 @@
 - **释放可持续子代理** —— 模型可见工具 `close_subagent(subagent_id)` 与子代理会话
   页的「终止可持续状态」按钮，释放本插件启动并保留 activation 凭证的 continuable
   子代理；只覆盖当前进程与当前 activation，send_message 冷恢复后的新 activation 不再跟踪；
+  同 child 身份未决冲突时安全拒绝，仅在捕获 run 或公共 `agents.get` 的精确 Agent 与凭证
+  匹配时关闭当前激活，不处置歧义目标、不误报已关闭或清除绑定；
   DSH 0.2.2 起宿主不再提供按 id 关闭任意子代理的公开 API；
 - **可观测性** —— 打开子代理会话时，composer 下方显示其实际运行的供应商/模型
   （从会话 `request/header` 记录读取真实路由；读不到时优雅降级）；

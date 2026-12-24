@@ -301,6 +301,64 @@ describe('delegation activation registration with delayed card usage persistence
     expect(disposeB).toHaveBeenCalledTimes(1);
   });
 
+  it('verifies the exact public live Agent from agents.get before registering a captured receipt', async () => {
+    const dispose = vi.fn(async () => {});
+    const agentA = { id: 'agent-a' };
+    const agentB = { id: 'agent-b' };
+    const childId = 'child-session-agent';
+    let liveAgent: unknown = agentB;
+    const provider = {
+      name: 'spawn',
+      capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
+      inheritsParentContext: false,
+      continuable: true,
+    };
+    const ctx = {
+      logger: { info() {}, warn() {} },
+      get: (key: string) => {
+        if (key === 'llm') return { listProviders: () => [{ id: 'p' }] };
+        if (key === 'settings') return { describe: () => [] };
+        if (key === 'agents') return { get: (id: string) => (id === childId ? liveAgent : undefined) };
+        return undefined;
+      },
+      subagents: {
+        getProvider: () => provider,
+        startActivation: async () => {
+          noteSubagentStart({ runId: 'run-live', id: childId, parentSessionId: 'parent-agent', local: true }, agentA);
+          return {
+            childId,
+            name: childId,
+            messageId: 'message-live',
+            result: Promise.resolve({ stopReason: 'completed', output: [] }),
+            dispose,
+          };
+        },
+      },
+    } as unknown as Context;
+    const tool = createDelegationTool({
+      ctx,
+      config: { subagentProvider: 'spawn', backgroundMode: 'continuable', enableRunInBackground: true },
+      provider: provider as never,
+      getSettings: () => ({}),
+    });
+    const exec = { agent: { id: 'parent-agent', options: {} }, signal: new AbortController().signal };
+    await expect(tool.execute({ description: 'live check', prompt: 'do it' }, exec as never)).resolves.toEqual({
+      kind: 'continuable',
+      subagentId: childId,
+    });
+    await expect(closeResident('parent-agent', childId, agentA)).resolves.toBe('not-tracked');
+    expect(dispose).not.toHaveBeenCalled();
+
+    clearResidentHandles();
+    liveAgent = agentA;
+    await expect(tool.execute({ description: 'live check', prompt: 'do it' }, exec as never)).resolves.toEqual({
+      kind: 'continuable',
+      subagentId: childId,
+    });
+    await expect(closeResident('parent-agent', childId, agentA)).resolves.toBe('closed');
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
   it('does not register a foreground child whose card usage write was delayed across disposal', async () => {
     clearResidentHandles();
     const { service: cards } = createCardService();

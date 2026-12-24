@@ -166,8 +166,12 @@ describe('resident activation identities', () => {
     const agentB = { id: 'agent-b' };
     startRun('run-a', 'child-1', 'parent-1', agentA);
     trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
-    startRun('run-b', 'child-1', 'parent-1', agentB);
-    trackResident('parent-1', fakeActivation('child-1', disposeB), 'run-b');
+    const captureB = createActivationCapture('parent-1', 'child-1');
+    const activationB = await runWithActivationCapture(captureB, async () => {
+      startRun('run-b', 'child-1', 'parent-1', agentB);
+      return fakeActivation('child-1', disposeB);
+    });
+    trackResident('parent-1', activationB, captureB.runId);
     endRun('run-a', 'child-1', 'parent-1');
     noteAgentDisposed(agentA);
     await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
@@ -410,16 +414,17 @@ describe('resident activation identities', () => {
     }
   });
 
-  it('does not let a late legacy receipt replace B when both lack captured start identities', async () => {
+  it('treats two unidentified same-child receipts as an unresolved conflict', async () => {
     const disposeA = vi.fn(async () => {});
     const disposeB = vi.fn(async () => {});
     trackResident('parent-1', fakeActivation('child-legacy', disposeB));
     trackResident('parent-1', fakeActivation('child-legacy', disposeA));
-    await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('closed');
+    await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('not-tracked');
     expect(disposeA).not.toHaveBeenCalled();
-    expect(disposeB).toHaveBeenCalledTimes(1);
-    await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('closed');
-    expect(disposeB).toHaveBeenCalledTimes(1);
+    expect(disposeB).not.toHaveBeenCalled();
+    await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('not-tracked');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).not.toHaveBeenCalled();
   });
 
   it('ignores a replayed start for a known active epoch after B became current', async () => {
@@ -427,27 +432,124 @@ describe('resident activation identities', () => {
     const disposeB = vi.fn(async () => {});
     startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
     trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
-    startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
-    trackResident('parent-1', fakeActivation('child-1', disposeB), 'run-b');
-    // Old A start is replayed while A is known to be unended; B is current.
+    const captureB = createActivationCapture('parent-1', 'child-1');
+    const activationB = await runWithActivationCapture(captureB, async () => {
+      startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
+      return fakeActivation('child-1', disposeB);
+    });
+    trackResident('parent-1', activationB, captureB.runId);
+    // Old A start is replayed while A is known to be unended; B was confirmed.
     startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
     await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
     expect(disposeA).not.toHaveBeenCalled();
     expect(disposeB).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the registered live B when an unknown old start arrives first after B', async () => {
+  it('refuses unresolved conflict when an unknown same-child start arrives after idle B', async () => {
     const disposeA = vi.fn(async () => {});
     const disposeB = vi.fn(async () => {});
     startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
     trackResident('parent-1', fakeActivation('child-1', disposeB), 'run-b');
-    // The old A start is observed for the first time after B is current.
+    // The old A start is observed for the first time after B is current, but
+    // without a captured receipt it is indistinguishable from a new activation.
     startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
-    await expect(closeResident('parent-2', 'child-1')).resolves.toBe('unauthorized');
+    await expect(closeResident('parent-2', 'child-1')).resolves.toBe('not-tracked');
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).not.toHaveBeenCalled();
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+  });
+
+  it('refuses a cold same-child start over an idle live handle without disposing the old activation', async () => {
+    const disposeA = vi.fn(async () => {});
+    startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
+    trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
+    startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+    expect(disposeA).not.toHaveBeenCalled();
+  });
+
+  it('lets a captured receipt resolve an idle-live conflict and disposes only the new activation', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    startRun('run-a', 'child-1', 'parent-1', { id: 'agent-a' });
+    trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
+    const captureB = createActivationCapture('parent-1', 'child-1');
+    const activationB = await runWithActivationCapture(captureB, async () => {
+      startRun('run-b', 'child-1', 'parent-1', { id: 'agent-b' });
+      return fakeActivation('child-1', disposeB);
+    });
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+    trackResident('parent-1', activationB, captureB.runId);
     await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
     expect(disposeA).not.toHaveBeenCalled();
     expect(disposeB).toHaveBeenCalledTimes(1);
     await expect(closeResident('parent-1', 'child-1')).resolves.toBe('closed');
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a captured conflict receipt when public agents.get mismatches the captured run agent', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    const agentA = { id: 'agent-a' };
+    const agentB = { id: 'agent-b' };
+    startRun('run-a', 'child-1', 'parent-1', agentA);
+    trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
+    const captureB = createActivationCapture('parent-1', 'child-1');
+    const activationB = await runWithActivationCapture(captureB, async () => {
+      startRun('run-b', 'child-1', 'parent-1', agentB);
+      return fakeActivation('child-1', disposeB);
+    });
+    trackResident('parent-1', activationB, captureB.runId, agentA);
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).not.toHaveBeenCalled();
+    trackResident('parent-1', activationB, captureB.runId, agentB);
+    await expect(closeResident('parent-1', 'child-1', agentB)).resolves.toBe('closed');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves an idle-live conflict only with the exact captured Agent from public agents.get', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    const agentA = { id: 'agent-a' };
+    const agentB = { id: 'agent-b' };
+    startRun('run-a', 'child-1', 'parent-1', agentA);
+    trackResident('parent-1', fakeActivation('child-1', disposeA), 'run-a');
+    startRun('run-b', 'child-1', 'parent-1', agentB);
+    await expect(closeResident('parent-1', 'child-1', agentB)).resolves.toBe('not-tracked');
+    await expect(closeResident('parent-1', 'child-1')).resolves.toBe('not-tracked');
+    await expect(closeResident('parent-1', 'child-1', agentA)).resolves.toBe('closed');
+    expect(disposeA).toHaveBeenCalledTimes(1);
+    expect(disposeB).not.toHaveBeenCalled();
+    await expect(closeResident('parent-1', 'child-1', agentA)).resolves.toBe('closed');
+  });
+
+  it('treats unknown end and disposed edges against an unidentified legacy handle as conflict', async () => {
+    const dispose = vi.fn(async () => {});
+    trackResident('parent-1', fakeActivation('child-legacy', dispose));
+    endRun('run-unknown', 'child-legacy', 'parent-1');
+    await expect(closeResident('parent-1', 'child-legacy')).resolves.toBe('not-tracked');
+    expect(dispose).not.toHaveBeenCalled();
+
+    clearResidentHandles();
+    const dispose2 = vi.fn(async () => {});
+    trackResident('parent-1', fakeActivation('child-legacy-2', dispose2));
+    noteAgentDisposed({ id: 'child-legacy-2' });
+    await expect(closeResident('parent-1', 'child-legacy-2')).resolves.toBe('not-tracked');
+    expect(dispose2).not.toHaveBeenCalled();
+  });
+
+  it('refuses closing a live handle when the exact current Agent differs from its captured run agent', async () => {
+    const dispose = vi.fn(async () => {});
+    const agentA = { id: 'agent-a' };
+    startRun('run-a', 'child-1', 'parent-1', agentA);
+    trackResident('parent-1', fakeActivation('child-1', dispose), 'run-a');
+    await expect(closeResident('parent-1', 'child-1', { id: 'another-agent' })).resolves.toBe('not-tracked');
+    expect(dispose).not.toHaveBeenCalled();
+    await expect(closeResident('parent-1', 'child-1', agentA)).resolves.toBe('closed');
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a replayed active start before the newer receipt returns', async () => {

@@ -7,6 +7,7 @@
  * exact receipt after checking the caller is its recorded direct parent.
  */
 import type { Context } from '@deepseek-ai/cordis';
+import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool, type ParameterSchemaSpec, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools';
 
 import type { CardService } from './card-store.js';
@@ -54,7 +55,7 @@ export function createCloseSubagentTool(options: {
   cards?: CardService;
   retainBinding?: boolean;
 }) {
-  const { cards, retainBinding } = options;
+  const { ctx, cards, retainBinding } = options;
   return defineTool({
     name: CLOSE_SUBAGENT_TOOL_NAME,
     description:
@@ -84,8 +85,16 @@ export function createCloseSubagentTool(options: {
         throw new Error(`${ERROR_PREFIX} close_subagent requires a calling agent (exec.agent was undefined)`);
       }
       let outcome: Awaited<ReturnType<typeof closeResident>>;
+      let liveAgent: Agent | undefined;
       try {
-        outcome = await closeResident(String(parent.id), args.subagent_id);
+        // SAFETY: a real Context resolves optional services through get; partial test contexts may omit it.
+        const agents = ctx.get('agents') as { get?(id: string): Agent | undefined } | undefined;
+        liveAgent = agents?.get?.(String(args.subagent_id));
+      } catch {
+        liveAgent = undefined;
+      }
+      try {
+        outcome = await closeResident(String(parent.id), args.subagent_id, liveAgent);
       } catch (error) {
         throw new Error(
           `${ERROR_PREFIX} close_subagent failed to release "${args.subagent_id}": ${error instanceof Error ? error.message : String(error)}`,
