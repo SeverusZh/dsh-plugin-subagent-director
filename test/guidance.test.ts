@@ -394,9 +394,10 @@ function guidanceRegistry() {
   };
 }
 
+const auditCard = (): CharacterCard => recentCard('a', { createdAt: new Date().toISOString() });
 const auditCardSource = {
   list: (options?: { includeBuiltIn?: boolean }) =>
-    options?.includeBuiltIn === true ? [recentCard('a'), BUILTIN_DIRECTOR_CARD] : [recentCard('a')],
+    options?.includeBuiltIn === true ? [auditCard(), BUILTIN_DIRECTOR_CARD] : [auditCard()],
 };
 
 const rootAssemblyContext = {

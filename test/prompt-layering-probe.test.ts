@@ -103,7 +103,7 @@ beforeAll(async () => {
       apply(state: unknown, event: unknown): unknown;
     }) => ({
       stateOf: (session: Session) => {
-        let state = definition.init(session.header, 0);
+        let state = definition.init(session.header, session.inheritedEventCount);
         for (const event of session.snapshotEvents()) state = definition.apply(state, event);
         return state;
       },
@@ -241,7 +241,7 @@ describe('layered prompt injection on the real host registry', () => {
       persona: 'ALPHA PERSONA',
     });
     const agent = agentOf(session, ['subagent_role']);
-    ctx.emit('agent/created', { agent });
+    ctx.emit('agent/created', { agent } as never);
     await settle();
 
     const first = await systemPrompt.assemble({ session, agent });
@@ -269,6 +269,6 @@ describe('layered prompt injection on the real host registry', () => {
     expect(derived).not.toContain('no longer apply');
 
     const log = session.snapshotEvents();
-    expect(log.some((event) => event.type === CARD_RECEIPT_RECORD_TYPE)).toBe(true);
+    expect(log.some((event) => (event.type as string) === CARD_RECEIPT_RECORD_TYPE)).toBe(true);
   });
 });

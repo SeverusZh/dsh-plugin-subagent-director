@@ -27,8 +27,8 @@ function sessionOf(id: string): Session {
   return createTestSession(id);
 }
 
-function eventOf(type: string, data: unknown): unknown {
-  return { type, seq: 0, time: 1, data, ignorable: true };
+function eventOf(type: string, data: unknown, seq = 0): unknown {
+  return { type, seq, time: 1, data, ignorable: true };
 }
 
 async function projectionHarness() {
@@ -90,23 +90,53 @@ describe('card receipt projection', () => {
     const harness = await projectionHarness();
     const definition = harness.definition()!;
     expect(definition.key).toBe(CARD_RECEIPT_PROJECTION_KEY);
-    expect(definition.init({}, 0)).toBeNull();
-    const folded = definition.apply(null, eventOf(CARD_RECEIPT_RECORD_TYPE, receipt));
-    expect(folded).toMatchObject({ cardId: 'alpha', boundAt: 1000 });
+    const initial = definition.init({}, 0) as { inheritedEventCount: number; receipt: unknown };
+    expect(initial).toEqual({ inheritedEventCount: 0, receipt: null });
+    const folded = definition.apply(initial, eventOf(CARD_RECEIPT_RECORD_TYPE, receipt)) as {
+      inheritedEventCount: number;
+      receipt: unknown;
+    };
+    expect(folded.receipt).toMatchObject({ cardId: 'alpha', boundAt: 1000 });
     expect(definition.apply(folded, eventOf('user/message', receipt))).toBe(folded);
   });
 
   it('ignores a malformed record payload', async () => {
     const harness = await projectionHarness();
     const definition = harness.definition()!;
-    expect(definition.apply(null, eventOf(CARD_RECEIPT_RECORD_TYPE, { cardId: 'alpha' }))).toBeNull();
+    const initial = definition.init({}, 0) as { inheritedEventCount: number; receipt: unknown };
+    const folded = definition.apply(initial, eventOf(CARD_RECEIPT_RECORD_TYPE, { cardId: 'alpha' })) as {
+      receipt: unknown;
+    };
+    expect(folded.receipt).toBeNull();
+  });
+
+  it('ignores receipts inherited from a forked parent prefix', async () => {
+    const harness = await projectionHarness();
+    const definition = harness.definition()!;
+    const initial = definition.init({ agentPreset: 'standard' }, 2) as {
+      inheritedEventCount: number;
+      receipt: unknown;
+    };
+    expect(initial).toEqual({ inheritedEventCount: 2, receipt: null });
+    const inherited = definition.apply(initial, eventOf(CARD_RECEIPT_RECORD_TYPE, receipt, 1)) as {
+      inheritedEventCount: number;
+      receipt: unknown;
+    };
+    expect(inherited).toBe(initial);
+    expect(inherited.receipt).toBeNull();
+    const own = definition.apply(inherited, eventOf(CARD_RECEIPT_RECORD_TYPE, receipt, 2)) as {
+      inheritedEventCount: number;
+      receipt: unknown;
+    };
+    expect(own.receipt).toMatchObject({ cardId: 'alpha' });
+    expect(own.inheritedEventCount).toBe(2);
   });
 
   it('reads the projected receipt once the handle is ready', async () => {
     const harness = await projectionHarness();
-    harness.setState(receipt);
+    harness.setState({ inheritedEventCount: 0, receipt });
     expect(harness.reader.receiptOf(sessionOf('child-1'))).toMatchObject({ cardId: 'alpha' });
-    harness.setState({ cardId: 'broken' });
+    harness.setState({ inheritedEventCount: 0, receipt: { cardId: 'broken' } });
     expect(harness.reader.receiptOf(sessionOf('child-1'))).toBeUndefined();
   });
 
