@@ -46,6 +46,7 @@ jobs:
         dsh:
           - '0.3.0-rc.4'
           - '0.4.0-alpha.1'
+          - '0.4.0-rc.2'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

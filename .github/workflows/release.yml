@@ -17,12 +17,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
           cache: npm
+      - name: Validate tag and resolve release channel
+        id: channel
+        run: node scripts/release-channel.mjs >> "$GITHUB_OUTPUT"
       - name: Install dependencies
         run: npm ci
       - name: Typecheck
@@ -31,28 +36,31 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
-      - name: Verify tag matches package version
-        run: |
-          node -e "const v=require('./package.json').version; const tag=process.env.GITHUB_REF_NAME.replace(/^v/,''); if(v!==tag){console.error('tag '+tag+' does not match package version '+v);process.exit(1)}"
       - name: Pack
         run: npm pack
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          CHANNEL: ${{ steps.channel.outputs.channel }}
         run: |
           NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "$NAME@$VERSION already published; skipping"
+          elif [ "$CHANNEL" = "beta" ]; then
+            npm publish ./*.tgz --access public --tag beta
           else
             npm publish ./*.tgz --access public
           fi
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "release $GITHUB_REF_NAME already exists; skipping"
+          elif [ "$PRERELEASE" = "true" ]; then
+            gh release create "$GITHUB_REF_NAME" ./*.tgz --generate-notes --title "$GITHUB_REF_NAME" --prerelease
           else
             gh release create "$GITHUB_REF_NAME" ./*.tgz --generate-notes --title "$GITHUB_REF_NAME"
           fi

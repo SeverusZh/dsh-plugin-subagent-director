@@ -9,7 +9,7 @@ Thank you for your interest in contributing to this project!
 ## Before you start
 
 - Local development requires Node.js **>= 22.19.0**; the dependency-level PR CI gate uses Node.js 22.
-- Real-host compatibility verification uses Node.js **26.13.1** (supported by DSH `0.4.0-alpha.1` and `0.3.0-rc.4`). The script installs fixed host and pnpm versions under a private temporary root and does not modify the machine's installation.
+- Real-host compatibility verification uses Node.js **26.13.1** (supported by DSH `0.4.0-rc.2`, `0.4.0-alpha.1` and `0.3.0-rc.4`). The script installs fixed host and pnpm versions under a private temporary root and does not modify the machine's installation.
 - **Package manager**: **npm** (the repo ships a `package-lock.json`) — do not mix in another package manager (it changes dependency resolution and the lockfile).
 - **Clone and install**:
 
@@ -39,14 +39,14 @@ Thank you for your interest in contributing to this project!
 - `scripts/build-client.mjs` — client-half bundling script
 - `scripts/verify-dsh-host.mjs` — real-host compatibility verification script
 - `docs/` — design and contract documents
-- `.github/workflows/ci.yml` — CI (Node 22 dependency gate; Node 26.13.1 two-host real gate)
+- `.github/workflows/ci.yml` — CI (Node 22 dependency gate; Node 26.13.1 three-host real gate)
 
 ## Testing expectations
 
 Behavioural changes (`src/`) must ship with tests; a bug fix must add a **regression test** that reproduces the old behaviour.
 
 - Run everything locally before opening a PR, and paste the real output in the description.
-- Changes to `engines.dsh`, `peerDependencies` or `dsh.compatibility.dshReleases` must run the real-host gate against both host versions (see “Real-host compatibility verification”).
+- Changes to `engines.dsh`, `peerDependencies` or `dsh.compatibility.dshReleases` must run the real-host gate against all three host versions (see “Real-host compatibility verification”).
 - This repo has CI (`.github/workflows/ci.yml`). GitHub CI status is determined by the actual PR check run; a local pass does not stand in for CI that has not run.
 
 ## Notes for this repo
@@ -68,13 +68,13 @@ When installing and starting a plugin, DSH checks the plugin manifest's own `eng
 - When `engines.dsh` is present, it decides alone and `peerDependencies` are ignored by the gate; the range is matched against the running host with `includePrerelease: true`, and empty ranges, invalid ranges and `workspace:` ranges count as unmet.
 - Only when the manifest has no `engines.dsh` does DSH check every `peerDependencies` entry named `@deepseek-ai/dsh` or starting with `@deepseek-ai/dsh-*` (also with `includePrerelease: true`; `workspace:^`, `workspace:~` and `workspace:*` resolve to the running host version). If any entry is unmet, DSH rejects the installation or skips the entire plugin, and the diagnostic tells the operator how to grant an exact `name@version` and host-version exemption with `dsh plugin allow-version`.
 
-Currently `package.json` declares `engines.dsh: ">=0.3.0-rc.1 || >=0.4.0-alpha.1"` and keeps all `@deepseek-ai/dsh-*` peers on the same range (fallback and consistency for hosts/tools without `engines.dsh` support). Because current hosts check `engines.dsh` first, adding host support means updating `engines.dsh` first and then synchronising the peers.
+Currently `package.json` declares `engines.dsh: ">=0.3.0-rc.1 || >=0.4.0-alpha.1 || >=0.4.0-rc.2"` and keeps all `@deepseek-ai/dsh-*` peers on the same range (fallback and consistency for hosts/tools without `engines.dsh` support). Because current hosts check `engines.dsh` first, adding host support means updating `engines.dsh` first and then synchronising the peers.
 
 > Note: `@deepseek-ai/cordis` is **not** part of either check (its name does not match), so do not use it to express DSH compatibility.
 
 ### How to write the range
 
-Use an **open-ended `>=<lowest verified version>`** range plus explicit prerelease lines; the current range is `>=0.3.0-rc.1 || >=0.4.0-alpha.1`. The prerelease segment is spelled out because default semver does not match `0.4.0-alpha.1` with `>=0.3.0-rc.1`; DSH host checking uses `includePrerelease: true`, and `engines.dsh` as well as npm/pnpm-readable peer declarations must agree with it.
+Use an **open-ended `>=<lowest verified version>`** range plus explicit prerelease lines; the current range is `>=0.3.0-rc.1 || >=0.4.0-alpha.1 || >=0.4.0-rc.2`. The prerelease segment is spelled out because default semver does not match `0.4.0-alpha.1` with `>=0.3.0-rc.1`; DSH host checking uses `includePrerelease: true`, and `engines.dsh` as well as npm/pnpm-readable peer declarations must agree with it.
 
 - `^0.3.0-rc.1` only covers `0.3.x` in semver, so every host minor bump re-opens the gate;
 - `>=0.3.0-rc.1` covers later versions **provided they were actually verified**, so the range does not need editing on every host release; crossing to a new prerelease line (such as `0.4.0-alpha.1`) still requires an explicit declaration and real testing.
@@ -104,16 +104,17 @@ TGZ_DIR="$(mktemp -d)"
 TGZ_PATH="$TGZ_DIR/$(npm pack --pack-destination "$TGZ_DIR" --silent | tail -n 1)"
 node scripts/verify-dsh-host.mjs --tgz "$TGZ_PATH" --expect 0.3.0-rc.4
 node scripts/verify-dsh-host.mjs --tgz "$TGZ_PATH" --expect 0.4.0-alpha.1
+node scripts/verify-dsh-host.mjs --tgz "$TGZ_PATH" --expect 0.4.0-rc.2
 ```
 
-`--tgz` must be an absolute path to the archive, and `--expect` must be one of the two currently supported exact host versions (`0.3.0-rc.4`, `0.4.0-alpha.1`). The script installs `@deepseek-ai/dsh@<expect>` and checks the installed version and `dsh --version`, installs the candidate through the real `dsh plugin --profile verify add <tgz>`, checks that the plugin version inside the profile matches the archive, that the host compatibility gate accepts the manifest, and that `--dump-config` contains both plugin entries, boots the real host with a temporary probe to confirm `subagentDirectorCards` is ready and key tools are registered, then uninstalls with `dsh plugin ... remove` and confirms no dependency, file, config or post-remove probe residue remains. On failure it prints the failed command and raw output and removes the temporary root.
+`--tgz` must be an absolute path to the archive, and `--expect` must be one of the three currently supported exact host versions (`0.3.0-rc.4`, `0.4.0-alpha.1`, `0.4.0-rc.2`). The script installs `@deepseek-ai/dsh@<expect>` and checks the installed version and `dsh --version`, installs the candidate through the real `dsh plugin --profile verify add <tgz>`, checks that the plugin version inside the profile matches the archive, that the host compatibility gate accepts the manifest, and that `--dump-config` contains both plugin entries, boots the real host with a temporary probe to confirm `subagentDirectorCards` is ready and key tools are registered, then uninstalls with `dsh plugin ... remove` and confirms no dependency, file, config or post-remove probe residue remains. On failure it prints the failed command and raw output and removes the temporary root.
 
 ### PR CI and release boundary
 
 `.github/workflows/ci.yml` has two kinds of PR checks:
 
 - Node.js 22: `npm ci`, production dependency critical audit, typecheck, tests, build (the existing dependency-level gate, unchanged).
-- Node.js 26.13.1 matrix: for `0.3.0-rc.4` and `0.4.0-alpha.1`, build and pack the current local tgz and call `scripts/verify-dsh-host.mjs` for the real-host gate.
+- Node.js 26.13.1 matrix: for `0.3.0-rc.4`, `0.4.0-alpha.1` and `0.4.0-rc.2`, build and pack the current local tgz and call `scripts/verify-dsh-host.mjs` for the real-host gate; `0.4.0-rc.2` additionally checks fork inherited events and preset locking plus the provider add/remove lifecycle.
 
 PR CI has only `contents: read` permission and only installs and verifies the local candidate archive; it does not publish, read release credentials, or modify dist-tags or the release workflow. Whether CI passes is determined by the actual run on GitHub; `0.4.0-alpha.1` and other alpha/next host adaptations still follow the release process and ship as **npm beta** only (`npm publish --tag beta`, never touching `latest`) until the corresponding DSH reaches rc.
 
@@ -142,6 +143,7 @@ PR CI has only `contents: read` permission and only installs and verifies the lo
    `npm publish` (default `latest`).
 4. **A beta commit only bumps `package.json` and adds no CHANGELOG section**
    (those are written for formal releases).
+5. Pushing a `v*` tag runs the existing `.github/workflows/release.yml` release job: it first checks that the tag exactly matches `package.json`; `X.Y.Z` publishes npm `latest` with a non-prerelease GitHub Release, `X.Y.Z-beta.N` publishes with `--tag beta` and `--prerelease`, and any other format is rejected. Existing npm versions or GitHub Releases are skipped idempotently, and no separate beta workflow is maintained.
 
 ## Opening a PR
 

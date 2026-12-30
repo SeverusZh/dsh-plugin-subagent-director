@@ -31,7 +31,7 @@ const PLUGIN_NAME = 'dsh-plugin-subagent-director';
 const PROFILE_NAME = 'verify';
 const NODE_REQUIRED = '26.13.1';
 const PNPM_VERSION = '11.24.0';
-const SUPPORTED_HOSTS = ['0.3.0-rc.4', '0.4.0-alpha.1'];
+const SUPPORTED_HOSTS = ['0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-rc.2'];
 const REQUIRED_TOOLS = [
   'close_subagent',
   'subagent_card_create',
@@ -60,9 +60,157 @@ Options:
 Prerequisites: Node.js ${NODE_REQUIRED}, npm on PATH, and registry access.`;
 
 const PROBE_MODULE = `import { writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export const name = 'w4-ci-host-probe';
-export const inject = ['tools'];
+export const inject = ['tools', 'subagents'];
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function checkForkContract(hostRoot) {
+  if (hostRoot === undefined || hostRoot === '') return 'skipped';
+  let session;
+  let definition;
+  try {
+    const hostRequire = createRequire(hostRoot + '/package.json');
+    session = await import(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-session')).href);
+    const presetEntry = hostRequire.resolve('@deepseek-ai/dsh-agent-preset-registry');
+    const preset = await import(pathToFileURL(presetEntry).href);
+    definition = preset.agentPresetSelectableProjectionDefinition;
+    if (definition === undefined) {
+      const sessionUrl = new URL('./types/session.js', pathToFileURL(presetEntry)).href;
+      definition = (await import(sessionUrl)).agentPresetSelectableProjectionDefinition;
+    }
+  } catch {
+    return 'unavailable';
+  }
+  if (definition === undefined || typeof session.buildForkSeed !== 'function' || typeof session.buildSessionHeader !== 'function') {
+    return 'unavailable';
+  }
+  const events = [
+    { type: 'agent-preset/selected', seq: 0, time: 1, data: { agentPreset: 'standard' } },
+    { type: 'turn/start', seq: 1, time: 2, data: { turn: 1 } },
+    { type: 'step/start', seq: 2, time: 3, data: { turn: 1, step: 1 } },
+  ];
+  const boundary = 1;
+  const inheritedEventCount = boundary + 1;
+  const seed = session.buildForkSeed(events, boundary);
+  if (seed[inheritedEventCount]?.type !== 'session/end-seed') {
+    throw new Error('fork seed is missing the inherited cut marker');
+  }
+  if (!seed.some((event) => event.seq < inheritedEventCount && event.type === 'turn/start')) {
+    throw new Error('fork seed did not inherit the parent turn/start');
+  }
+  const header = session.buildSessionHeader('w4-fork-child', { isSeeded: true, agentPreset: 'standard' });
+  let state = definition.init(header, inheritedEventCount);
+  for (const event of seed) state = definition.apply(state, event);
+  if (state !== 'started') {
+    throw new Error('inherited turn/start did not lock the forked preset: ' + String(state));
+  }
+  return 'ok';
+}
+
+async function providerLifecycle(ctx, config, resultPath) {
+  const providerName = String(config.customProvider ?? '');
+  const expectedTool = String(config.expectedTool ?? '');
+  const forkCheck = await checkForkContract(String(config.hostRoot ?? ''));
+  if (providerName === '' || expectedTool === '') {
+    throw new Error('provider lifecycle probe requires customProvider and expectedTool');
+  }
+  const provider = {
+    name: providerName,
+    capabilities: { agentOptions: true, agentPreset: true, outputSchema: false, depthLimit: true },
+    inheritsParentContext: false,
+    continuable: true,
+  };
+  const names = () => {
+    const tools = ctx.get('tools');
+    return tools === undefined ? [] : tools.getAll().map((entry) => entry.name).sort();
+  };
+  const waitFor = async (predicate, label) => {
+    const started = Date.now();
+    while (Date.now() - started < 20000) {
+      if (predicate(names())) return;
+      await wait(100);
+    }
+    throw new Error('provider lifecycle timed out waiting for ' + label + '; tools=' + names().join(','));
+  };
+  if (names().includes(expectedTool)) throw new Error('probe tool was registered before its provider appeared');
+  const first = ctx.subagents.registerProvider(provider);
+  await waitFor((list) => list.includes(expectedTool), 'tool mount');
+  first();
+  await waitFor((list) => !list.includes(expectedTool), 'tool removal');
+  const second = ctx.subagents.registerProvider(provider);
+  await waitFor((list) => list.includes(expectedTool), 'tool remount');
+  const mountedAgain = names().includes(expectedTool);
+  second();
+  await waitFor((list) => !list.includes(expectedTool), 'final tool removal');
+  const closePresent = names().includes('close_subagent');
+  writeFileSync(resultPath, JSON.stringify({
+    ok: mountedAgain && closePresent,
+    mode: 'provider',
+    mountedAgain,
+    closePresent,
+    forkCheck,
+    tool: expectedTool,
+    toolNames: names(),
+  }, null, 2));
+  process.exit(okExit(mountedAgain && closePresent));
+}
+
+function okExit(ok) {
+  return ok ? 0 : 1;
+}
+
+async function closeLifecycle(ctx, config, resultPath) {
+  const pluginRoot = String(config.pluginRoot ?? '');
+  if (pluginRoot === '') throw new Error('close lifecycle probe requires pluginRoot');
+  const handles = await import(pathToFileURL(join(pluginRoot, 'lib', 'resident-handles.js')).href);
+  const tools = ctx.get('tools');
+  const tool = tools?.get?.('close_subagent');
+  if (tool === undefined || typeof tool.execute !== 'function') {
+    throw new Error('close_subagent tool is not registered');
+  }
+  const parentId = 'w4-parent';
+  const childId = 'w4-child';
+  const parent = { id: parentId };
+  const agentA = { id: 'w4-child-a' };
+  const agentB = { id: 'w4-child-b' };
+  let disposedA = 0;
+  let disposedB = 0;
+  let disposedLate = 0;
+  const activation = (onDispose) => ({
+    childId,
+    result: Promise.resolve({ stopReason: 'completed', output: [] }),
+    dispose: async () => { onDispose(); },
+  });
+  handles.noteSubagentStart({ runId: 'w4-run-a', id: childId, parentSessionId: parentId, local: true }, agentA);
+  handles.trackResident(parentId, activation(() => { disposedA += 1; }), 'w4-run-a', agentA);
+  const first = await tool.execute({ subagent_id: childId }, { agent: parent });
+  handles.noteSubagentStart({ runId: 'w4-run-b', id: childId, parentSessionId: parentId, local: true }, agentB);
+  handles.trackResident(parentId, activation(() => { disposedB += 1; }), 'w4-run-b', agentB);
+  for (let index = 0; index < 1024; index += 1) {
+    handles.noteSubagentStart({ runId: 'w4-evict-' + index, id: 'w4-other-' + index, parentSessionId: parentId, local: true });
+  }
+  handles.trackResident(parentId, activation(() => { disposedLate += 1; }), 'w4-run-a', agentA);
+  const second = await tool.execute({ subagent_id: childId }, { agent: parent });
+  const third = await tool.execute({ subagent_id: childId }, { agent: parent });
+  const ok = first?.closed === true && second?.closed === true && third?.closed === true
+    && disposedA === 1 && disposedB === 1 && disposedLate === 0;
+  writeFileSync(resultPath, JSON.stringify({
+    ok,
+    mode: 'close',
+    first,
+    second,
+    third,
+    disposedA,
+    disposedB,
+    disposedLate,
+  }, null, 2));
+  process.exit(okExit(ok));
+}
 
 export async function apply(ctx, config = {}) {
   const timeoutMs = Number(config.timeoutMs ?? 30000);
@@ -70,15 +218,42 @@ export async function apply(ctx, config = {}) {
   const resultPath = String(config.resultPath ?? '');
   const required = Array.isArray(config.requiredTools) ? config.requiredTools.map(String) : [];
   const expectAbsent = config.expectAbsent === true;
-  const startedAt = Date.now();
-  let lastNames = [];
-  let lastError = null;
-  let cards;
-
+  const mode = String(config.mode ?? (expectAbsent ? 'absent' : 'present'));
   const finish = (result, code) => {
     if (resultPath !== '') writeFileSync(resultPath, JSON.stringify(result, null, 2));
     process.exit(code);
   };
+
+  if (mode === 'provider') {
+    try {
+      await providerLifecycle(ctx, config, resultPath);
+    } catch (error) {
+      finish({ ok: false, mode: 'provider', error: error instanceof Error ? error.message : String(error) }, 1);
+    }
+    return;
+  }
+  if (mode === 'close') {
+    try {
+      await closeLifecycle(ctx, config, resultPath);
+    } catch (error) {
+      finish({ ok: false, mode: 'close', error: error instanceof Error ? error.message : String(error) }, 1);
+    }
+    return;
+  }
+
+  const startedAt = Date.now();
+  let lastNames = [];
+  let lastError = null;
+  let cards;
+  let forkCheck = 'skipped';
+  if (!expectAbsent) {
+    try {
+      forkCheck = await checkForkContract(String(config.hostRoot ?? ''));
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      forkCheck = 'failed';
+    }
+  }
 
   while (Date.now() - startedAt < timeoutMs) {
     try {
@@ -88,19 +263,20 @@ export async function apply(ctx, config = {}) {
       cards = ctx.get('subagentDirectorCards');
       const cardsPresent = cards !== undefined;
       const cardState = cardsPresent && typeof cards.status === 'function' ? cards.status().state : null;
-      lastError = null;
       if (!expectAbsent) {
         const missing = required.filter((tool) => !names.includes(tool));
         if (cardsPresent && cardState === 'ready' && missing.length === 0) {
           finish({
-            ok: true,
+            ok: forkCheck !== 'failed',
             mode: 'present',
             waitedMs: Date.now() - startedAt,
             cards: true,
             cardState,
+            forkCheck,
             toolNames: names,
             missing: [],
-          }, 0);
+            ...(lastError === null ? {} : { error: lastError }),
+          }, forkCheck === 'failed' ? 1 : 0);
           return;
         }
       } else if (Date.now() - startedAt >= settleMs) {
@@ -121,7 +297,7 @@ export async function apply(ctx, config = {}) {
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await wait(150);
   }
 
   const cardsPresent = cards !== undefined;
@@ -131,6 +307,7 @@ export async function apply(ctx, config = {}) {
     waitedMs: Date.now() - startedAt,
     cards: cardsPresent,
     cardState: cardsPresent && typeof cards.status === 'function' ? cards.status().state : null,
+    forkCheck,
     toolNames: lastNames,
     missing: required.filter((tool) => !lastNames.includes(tool)),
     leftovers: required.filter((tool) => lastNames.includes(tool)),
@@ -138,7 +315,6 @@ export async function apply(ctx, config = {}) {
   }, 1);
 }
 `;
-
 class VerifyError extends Error {
   constructor(message, details = '') {
     super(message);
@@ -364,33 +540,43 @@ function prepareRoot(root) {
   );
 }
 
-function writeProbe(root, name, config) {
+function writeProbe(root, name, config, pluginOverride) {
   const probePath = join(root, 'probe.mjs');
   if (!existsSync(probePath)) writeFileSync(probePath, PROBE_MODULE);
   const patchPath = join(root, `${name}.patch.yml`);
   const resultPath = join(root, `${name}-result.json`);
-  writeFileSync(
-    patchPath,
-    JSON.stringify([
+  const patches = [];
+  if (pluginOverride !== undefined) {
+    patches.push({ id: 'subagent-director', name: PLUGIN_NAME, config: pluginOverride });
+  }
+  patches.push({
+    insert: [
       {
-        insert: [
-          {
-            id: 'w4-ci-host-probe',
-            name: probePath,
-            config: { ...config, resultPath },
-          },
-        ],
+        id: 'w4-ci-host-probe',
+        name: probePath,
+        config: { ...config, resultPath },
       },
-    ]),
-  );
+    ],
+  });
+  writeFileSync(patchPath, JSON.stringify(patches));
   return { patchPath, resultPath };
 }
 
-function runProbe({ env, dshBin, root, name, expectAbsent }) {
+function runProbe({ env, dshBin, root, name, expectAbsent, mode, pluginOverride, pluginRoot }) {
   const config = expectAbsent
-    ? { timeoutMs: 30000, settleMs: 1500, requiredTools: REQUIRED_TOOLS, expectAbsent: true }
-    : { timeoutMs: 30000, requiredTools: REQUIRED_TOOLS };
-  const { patchPath, resultPath } = writeProbe(root, name, config);
+    ? { timeoutMs: 30000, settleMs: 1500, requiredTools: REQUIRED_TOOLS, expectAbsent: true, hostRoot: join(root, 'host') }
+    : mode === 'provider'
+      ? {
+        mode: 'provider',
+        timeoutMs: 30000,
+        customProvider: 'w4-probe-provider',
+        expectedTool: 'subagent_role_probe',
+        hostRoot: join(root, 'host'),
+      }
+      : mode === 'close'
+        ? { mode: 'close', timeoutMs: 30000, pluginRoot: pluginRoot ?? '' }
+        : { timeoutMs: 30000, requiredTools: REQUIRED_TOOLS, hostRoot: join(root, 'host') };
+  const { patchPath, resultPath } = writeProbe(root, name, config, pluginOverride);
   const boot = runProcess(
     process.execPath,
     [dshBin, '--profile', PROFILE_NAME, '--patch', patchPath],
@@ -419,6 +605,16 @@ function runProbe({ env, dshBin, root, name, expectAbsent }) {
   if (expectAbsent) {
     if (result.cards !== false || !Array.isArray(result.leftovers) || result.leftovers.length > 0) {
       fail('plugin residue remained after uninstall', JSON.stringify(result, null, 2));
+    }
+  } else if (mode === 'provider') {
+    if (result.mountedAgain !== true || result.closePresent !== true
+      || !Array.isArray(result.toolNames) || result.toolNames.includes(result.tool)) {
+      fail('provider registration lifecycle check failed', JSON.stringify(result, null, 2));
+    }
+  } else if (mode === 'close') {
+    if (result.disposedA !== 1 || result.disposedB !== 1 || result.disposedLate !== 0
+      || result.first?.closed !== true || result.second?.closed !== true || result.third?.closed !== true) {
+      fail('close and generation lifecycle check failed', JSON.stringify(result, null, 2));
     }
   } else {
     const missing = REQUIRED_TOOLS.filter((tool) => !Array.isArray(result.toolNames) || !result.toolNames.includes(tool));
@@ -574,7 +770,35 @@ async function verify(options) {
     printProgress('composed profile config contains subagent-director and subagent-director-bridge entries');
 
     const probe = runProbe({ env, dshBin, root, name: 'present', expectAbsent: false });
-    printProgress(`real host load verified (cards=${probe.cardState}, tools=${REQUIRED_TOOLS.join(',')})`);
+    if (expected === '0.4.0-rc.2' && probe.forkCheck !== 'ok') {
+      fail(`fork inheritance check did not pass on ${expected}: ${JSON.stringify(probe.forkCheck)}`, JSON.stringify(probe, null, 2));
+    }
+    printProgress(`real host load verified (cards=${probe.cardState}, tools=${REQUIRED_TOOLS.join(',')}, fork=${probe.forkCheck})`);
+
+    const providerProbe = runProbe({
+      env,
+      dshBin,
+      root,
+      name: 'provider',
+      expectAbsent: false,
+      mode: 'provider',
+      pluginOverride: { subagentProvider: 'w4-probe-provider', toolName: 'subagent_role_probe' },
+    });
+    if (expected === '0.4.0-rc.2' && providerProbe.forkCheck !== 'ok') {
+      fail(`fork inheritance check did not pass during provider probe on ${expected}`, JSON.stringify(providerProbe, null, 2));
+    }
+    printProgress(`provider add/remove/remount lifecycle verified (tool=${providerProbe.tool})`);
+
+    const closeProbe = runProbe({
+      env,
+      dshBin,
+      root,
+      name: 'close',
+      expectAbsent: false,
+      mode: 'close',
+      pluginRoot: installedReal,
+    });
+    printProgress(`close and generation state machine verified (disposed A=${closeProbe.disposedA}, B=${closeProbe.disposedB}, late=${closeProbe.disposedLate})`);
 
     const remove = runProcess(
       process.execPath,
