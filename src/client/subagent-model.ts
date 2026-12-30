@@ -8,10 +8,10 @@
  * latest assistant message that exposes either, preferring the reported
  * provenance over the requested config, and format a localized readout.
  *
- * On the DSH alpha.4/alpha.5 host line the node list is the chat view's
- * `legacy.nodes` slice (ChatSnapshot.legacy.nodes) and the addressed-subagent
- * guard reads the SessionSnapshot.subagent address — both shapes are the
- * inputs of the pure functions below.
+ * DSH 0.3 exposes finalized nodes through ChatSnapshot.legacy.nodes, while
+ * DSH 0.4 removes the legacy slice and keeps them as each chat view node's
+ * data.finalNode. chatTranscriptNodes reads either shape, and the
+ * addressed-subagent guard reads the SessionSnapshot.subagent address.
  *
  * Pure and framework-free so the formatting rules are unit-testable.
  */
@@ -21,6 +21,7 @@ import type {
   AssistantProviderMetadataView,
   ConversationNode,
 } from '@deepseek-ai/dsh-client-ui-conversation/client';
+import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client';
 
 /** The durable provider/model identity of one subagent run. */
@@ -38,11 +39,44 @@ export interface NoSubagentModel {
 export type SubagentModelLookup = SubagentModelRef | NoSubagentModel;
 
 /**
+ * Extract finalized transcript nodes from either chat snapshot shape:
+ * DSH 0.3's legacy.nodes slice or DSH 0.4's keyed node store values.
+ */
+export function chatTranscriptNodes(
+  chat: ChatSnapshot | undefined,
+): readonly ConversationNode[] {
+  if (chat === null || typeof chat !== 'object') return [];
+  const legacy = (chat as ChatSnapshot & {
+    readonly legacy?: { readonly nodes?: readonly ConversationNode[] };
+  }).legacy;
+  if (Array.isArray(legacy?.nodes)) return legacy.nodes;
+  const store = (chat as { readonly nodes?: { values?: () => readonly unknown[] } }).nodes;
+  if (typeof store?.values !== 'function') return [];
+  const raw = store.values();
+  if (!Array.isArray(raw)) return [];
+  const ordered = [...raw].sort((left, right) => {
+    const leftSeq = Number((left as { anchorSeq?: unknown })?.anchorSeq ?? 0);
+    const rightSeq = Number((right as { anchorSeq?: unknown })?.anchorSeq ?? 0);
+    return (Number.isFinite(leftSeq) ? leftSeq : 0) - (Number.isFinite(rightSeq) ? rightSeq : 0);
+  });
+  const nodes: ConversationNode[] = [];
+  for (const view of ordered) {
+    if (view === null || typeof view !== 'object') continue;
+    const data = (view as { readonly data?: unknown }).data;
+    if (data === null || typeof data !== 'object') continue;
+    const finalNode = (data as { readonly finalNode?: unknown }).finalNode;
+    if (finalNode !== null && typeof finalNode === 'object') {
+      nodes.push(finalNode as ConversationNode);
+    }
+  }
+  return nodes;
+}
+
+/**
  * Prefer the latest assistant message's reported provenance; fall back to its
  * requested config. Order walks the node list from the tail so we surface the
  * most recent completed request, which is the meaningful one when a subagent
- * retried or only partially ran. The input is the alpha.4 chat view's legacy
- * node slice (ChatSnapshot.legacy.nodes).
+ * retried or only partially ran.
  */
 export function latestSubagentModel(
   snapshot: { nodes: readonly ConversationNode[] },

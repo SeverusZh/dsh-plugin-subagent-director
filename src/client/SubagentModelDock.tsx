@@ -36,6 +36,7 @@ import {
 } from '../bridge-contract.js';
 import type { SubagentDirectorKey } from './locales.js';
 import {
+  chatTranscriptNodes,
   formatModelRef,
   isAddressedSubagent,
   latestSubagentModel,
@@ -49,10 +50,9 @@ export interface SubagentModelDockInjected {
   /** Generic RPC caller for the /subagent-director bridge channel. */
   rpc: ClientConnectionRpc;
   /**
-   * Alpha.4 chat-view snapshot hook: subscribes to the current session's
-   * `chat` Conversation target (uiConversation binding) and returns its
-   * snapshot, or undefined while no session is current / the target is
-   * unassembled. The transcript nodes live at `snapshot.legacy.nodes`.
+   * Chat-view snapshot hook: subscribes to the current session's `chat`
+   * Conversation target (uiConversation binding) and returns its snapshot, or
+   * undefined while no session is current / the target is unassembled.
    */
   useChatSnapshot: (sessionId: SessionId | undefined) => ChatSnapshot | undefined;
 }
@@ -86,8 +86,8 @@ export function SubagentModelDock({
   const [query, setQuery] = useState<QueryState>({ status: 'idle' });
   const cache = useRef<Map<string, QueryState>>(new Map());
 
-  const nodes = chat?.legacy?.nodes;
-  const local = latestSubagentModel({ nodes: nodes ?? [] });
+  const nodes = chatTranscriptNodes(chat);
+  const local = latestSubagentModel({ nodes });
   const childSessionId = session?.subagent?.address?.childSessionId;
   const lastSeq =
     nodes !== undefined && nodes.length > 0

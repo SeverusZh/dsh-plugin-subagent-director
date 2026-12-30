@@ -10,14 +10,14 @@
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen?style=flat-square&logo=node.js)](package.json)
 [![GitHub release](https://img.shields.io/github/v/release/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 [![GitHub stars](https://img.shields.io/github/stars/SeverusZh/dsh-plugin-subagent-director?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-plugin-subagent-director)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1%20%7C%200.4.0--rc.2-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 </div>
 
 **Subagent Director** is an out-of-tree DeepSeek Harness plugin that lets you choose an LLM provider and model for subagents, and package fixed system prompts, personas, and delegation intent as character cards.
 
-> **0.12.1** · [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
+> **0.12.2-beta.0** · [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-plugin-subagent-director) · [GitHub Releases](https://github.com/SeverusZh/dsh-plugin-subagent-director/releases)
 
 ---
 
@@ -39,7 +39,7 @@
 - **Main-agent guidance** — the system prompt auto-injects the card list, so the main agent knows when to delegate to whom;
 - **Config UI** — a modern card library inside the plugin detail page (plugin list → dsh-plugin-subagent-director): search, state filters, weight/recent/name ordering, selection, card editor, import/export, and migration; each card shows in-use/closed-pool/disabled, its use count and last use, and a never-close switch; light and dark themes, and the settings panel no longer hosts this plugin's configuration;
 - **Continuable background** — returns a durable subagent id for ongoing delegation with send_message;
-- **Release continuable children** — a model-facing `close_subagent(subagent_id)` tool plus a "terminate continuable state" button on the subagent session page, releasing continuable subagents started by this plugin whose activation receipt is retained; this covers only the current process and activation, and a later send_message cold resume creates a new untracked activation; since DSH 0.2.2 the host no longer exposes a public per-child close API;
+- **Release continuable children** — a model-facing `close_subagent(subagent_id)` tool plus a "terminate continuable state" button on the subagent session page, releasing continuable subagents started by this plugin whose activation receipt is retained; this covers only the current process and activation, and a later send_message cold resume creates a new untracked activation; an unresolved same-child activation identity conflict is refused safely, closing the current activation only when the captured run or the exact Agent from public `agents.get` matches the receipt, without disposing ambiguous targets, falsely reporting closed, or clearing a binding; since DSH 0.2.2 the host no longer exposes a public per-child close API;
 - **Observability** — when a subagent session is opened, its actual provider/model is shown below the composer (the real route is read from the session's `request/header` records; graceful degradation when unavailable);
 
 ## 📦 安装 / Install
@@ -284,16 +284,19 @@ The first two are **two separate namespaces**; do not confuse them when configur
 
 ## 🧩 兼容性 / Compatibility
 
-Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.3.0-rc.1"`**, all `@deepseek-ai/dsh-*` peers are `>=0.3.0-rc.1`, and only DSH 0.3.0-rc.1+ is supported:
+Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declares **`engines.dsh: ">=0.3.0-rc.1 || >=0.4.0-alpha.1 || >=0.4.0-rc.2"`** and keeps all `@deepseek-ai/dsh-*` peers on the same range; the `@deepseek-ai/cordis` and `@deepseek-ai/schemastery` peers also cover `~4.3.0` and `~3.21.0` (the `0.4.0-rc.2` host). This round targets the published `0.4.0-rc.2`, with `0.3.0-rc.4` as the regression baseline:
 
 | DSH version | Status |
 | --- | --- |
-| 0.3.0-rc.1 | ✅ Type checks, tests, build and module loading with the locked dependencies |
-| 0.3.0-rc.2 | ✅ An isolated host loaded the official Codex and Claude Code providers and checked tool visibility, prompt assembly and delegation routing |
+| 0.3.0-rc.1 | ✅ Historical: type checks, tests, build and module loading with the locked dependencies |
+| 0.3.0-rc.2 | ✅ Historical: an isolated host loaded the official Codex and Claude Code providers and checked tool visibility, prompt assembly and delegation routing |
+| 0.3.0-rc.4 | ✅ Installed this candidate in isolation; verified real-host loading, projections and close semantics, tools/settings/bridge, and uninstall cleanup (offline stand-ins, no model calls) |
+| 0.4.0-alpha.1 | ✅ Historical: installed this candidate in isolation; verified real-host loading, projections and client snapshot, tools/settings/bridge, close semantics, and uninstall cleanup (offline stand-ins, no model calls) |
+| 0.4.0-rc.2 | ✅ Installed this candidate in isolation; verified real Loader activation, fork inherited events and preset locking, provider lifecycle, projections and client snapshot, tools/settings/bridge, close and generation state machine, and uninstall cleanup (offline stand-ins, no model calls) |
 
-> Only versions that were **actually run** are listed; untested versions are omitted.
+> Only versions that were **actually run** are listed; untested versions are omitted. `0.4.0-rc.2` is a prerelease and does not claim verification against a formal `0.4.0` release.
 
-The rc.1 checks used its types and runtime modules without starting a separate profile. The rc.2 probe used a test execution manager and sent no requests to external models. DSH 0.2.x users should stay on **0.10.1**.
+DSH `0.4.0-rc.2` and `0.4.0-alpha.1` themselves require Node.js **`^24.22.3 || >=26.13.1`** (verified here with Node.js 26.13.1); the plugin keeps `engines.node` at `>=22.19.0`. The `0.3.0-rc.1`/`rc.2` entries are historical records and were not re-run in this round; the `0.4.0-rc.2` and `0.3.0-rc.4` checks use offline stand-ins and real host registration without sending requests to external models. DSH 0.2.x users should stay on **0.10.1**.
 
 ## 🛠️ 开发 / Develop
 

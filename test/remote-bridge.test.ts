@@ -36,7 +36,7 @@ import {
   latestRequestHeaderModel,
 } from '../src/remote.js';
 import { SUBAGENT_DIRECTOR_SETTINGS_NAMESPACE, SUBAGENT_MODEL_SELECTION_NAMESPACE } from '../src/settings.js';
-import { clearResidentHandles, trackResident } from '../src/resident-handles.js';
+import { clearResidentHandles, noteSubagentEnd, noteSubagentStart, trackResident } from '../src/resident-handles.js';
 
 const NS = SUBAGENT_DIRECTOR_SETTINGS_NAMESPACE;
 
@@ -575,7 +575,7 @@ describe('latestRequestHeaderModel', () => {
 describe('dispatchSubagentClose', () => {
   const closeDeps = (overrides: Partial<import('../src/remote.js').BridgeDeps> = {}) => ({
     settings: { writable: true, describe: () => [], mutate: async () => {} } as never,
-    agents: { get: () => ({ id: 'parent-1' }) },
+    agents: { get: (id: unknown) => (String(id) === 'parent-1' ? { id: 'parent-1' } : undefined) },
     ...overrides,
   });
 
@@ -645,6 +645,127 @@ describe('dispatchSubagentClose', () => {
       expect(result.error.code).toBe('subagent-close-failed');
       expect(result.error.message).toContain('teardown failed');
     }
+  });
+
+  it('maps a host-shaped failure once, then reports the ended activation closed on retry', async () => {
+    let rejectDispose!: (reason?: unknown) => void;
+    const pending = new Promise<void>((_resolve, reject) => {
+      rejectDispose = reject;
+    });
+    const dispose = vi.fn(() => pending);
+    noteSubagentStart({ runId: 'run-9', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-child-9' });
+    trackResident('parent-1', activation('child-9', dispose), 'run-9');
+    const first = dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    noteSubagentEnd({ runId: 'run-9', id: 'child-9', parentSessionId: 'parent-1', local: true });
+    rejectDispose(new Error('activation handle disposal failed'));
+    const failed = await first;
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.code).toBe('subagent-close-failed');
+      expect(failed.error.message).toContain('activation handle disposal failed');
+    }
+    const retried = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    expect(retried).toEqual({ ok: true, value: { closed: true } });
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('targets the newer same-id activation after an old close is still pending', async () => {
+    let releaseA!: () => void;
+    const pendingA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const disposeA = vi.fn(() => pendingA);
+    const disposeB = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-a' });
+    trackResident('parent-1', activation('child-9', disposeA), 'run-a');
+    const closingA = dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-b' });
+    trackResident('parent-1', activation('child-9', disposeB), 'run-b');
+    const closingB = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    expect(closingB).toEqual({ ok: true, value: { closed: true } });
+    expect(disposeB).toHaveBeenCalledTimes(1);
+    releaseA();
+    expect(await closingA).toEqual({ ok: true, value: { closed: true } });
+    expect(disposeA).toHaveBeenCalledTimes(1);
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses an unresolved same-child conflict without disposing either activation', async () => {
+    const disposeA = vi.fn(async () => {});
+    const disposeB = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-a' });
+    trackResident('parent-1', activation('child-9', disposeA), 'run-a');
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-b' });
+    const result = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('subagent-not-tracked');
+    expect(disposeA).not.toHaveBeenCalled();
+    expect(disposeB).not.toHaveBeenCalled();
+  });
+
+  it('refuses a legacy conflict after a late unknown end without disposing or closing', async () => {
+    const dispose = vi.fn(async () => {});
+    trackResident('parent-1', activation('child-9', dispose));
+    noteSubagentEnd({ runId: 'run-unknown', id: 'child-9', parentSessionId: 'parent-1', local: true });
+    const result = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-9',
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('subagent-not-tracked');
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
+  it('closes through a conflict only when public agents.get returns the exact captured Agent', async () => {
+    const disposeA = vi.fn(async () => {});
+    const agentA = { id: 'agent-a' };
+    noteSubagentStart({ runId: 'run-a', id: 'child-9', parentSessionId: 'parent-1', local: true }, agentA);
+    trackResident('parent-1', activation('child-9', disposeA), 'run-a');
+    noteSubagentStart({ runId: 'run-b', id: 'child-9', parentSessionId: 'parent-1', local: true }, { id: 'agent-b' });
+    const matched = await dispatchSubagentClose(closeDeps({
+      agents: {
+        get: (id) => {
+          if (String(id) === 'parent-1') return { id: 'parent-1' };
+          if (String(id) === 'child-9') return agentA;
+          return undefined;
+        },
+      },
+    }) as never, { parentSessionId: 'parent-1', childSessionId: 'child-9' });
+    expect(matched).toEqual({ ok: true, value: { closed: true } });
+    expect(disposeA).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a late evicted receipt with subagent-not-tracked', async () => {
+    const dispose = vi.fn(async () => {});
+    noteSubagentStart({ runId: 'run-a', id: 'child-evicted', parentSessionId: 'parent-1', local: true });
+    noteSubagentEnd({ runId: 'run-a', id: 'child-evicted', parentSessionId: 'parent-1', local: true });
+    noteSubagentStart({ runId: 'run-b', id: 'child-evicted', parentSessionId: 'parent-1', local: true });
+    for (let index = 0; index < 1024; index += 1) {
+      noteSubagentStart({ runId: `run-${index}`, id: `other-${index}`, parentSessionId: 'parent-1', local: true });
+    }
+    trackResident('parent-1', activation('child-evicted', dispose), 'run-a');
+    const result = await dispatchSubagentClose(closeDeps() as never, {
+      parentSessionId: 'parent-1',
+      childSessionId: 'child-evicted',
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('subagent-not-tracked');
+    expect(dispose).not.toHaveBeenCalled();
   });
 
   it('rejects with bad-request for a malformed payload', async () => {

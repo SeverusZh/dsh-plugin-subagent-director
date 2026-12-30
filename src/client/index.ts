@@ -10,7 +10,7 @@
  * connection's wire API into a snapshot store; writes travel as path ops
  * through settings.mutate with an optimistic-revision lock.
  *
- * On the DSH alpha.4/alpha.5 host line the client context is the plain cordis
+ * On the DSH 0.3/0.4 host lines the client context is the plain cordis
  * Context (the client service merges come from the imported client packages),
  * the store runtime is `@deepseek-ai/dsh-client-store`, and the composer-dock
  * readout reads the current session's chat-view snapshot through the

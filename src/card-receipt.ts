@@ -24,6 +24,8 @@ export const CARD_RECEIPT_RECORD_TYPE = 'plugin:subagent-director/card-prompt';
 /** Host-only projection key for the receipt. */
 export const CARD_RECEIPT_PROJECTION_KEY = 'subagent-director/card-prompt';
 
+const CARD_RECEIPT_PROJECTION_STATE_VERSION = 3;
+
 /** Receipt schema version. */
 export const CARD_RECEIPT_VERSION = 1;
 
@@ -57,10 +59,18 @@ export interface CardReceiptWriteResult {
 export interface CardReceiptReader {
   /** Receipt recorded in one session log, or undefined when none is known yet. */
   receiptOf(session: Session): CardReceipt | undefined;
+  /** Resolves once registration has either yielded a handle or degraded. */
+  readonly ready: Promise<void>;
+}
+
+interface CardReceiptProjectionState {
+  readonly inheritedEventCount: number;
+  readonly receipt: CardReceipt | null;
+  readonly receiptSeq: number | null;
 }
 
 interface ProjectionHandleLike {
-  stateOf(session: Session): unknown;
+  stateOf(session: Session): CardReceiptProjectionState | null | undefined;
 }
 
 interface ProjectionRegistryLike {
@@ -68,10 +78,16 @@ interface ProjectionRegistryLike {
     key: string;
     stateSchema: unknown;
     stateVersion: number;
-    init(header: unknown, inheritedEventCount: unknown): CardReceipt | null;
-    apply(state: CardReceipt | null, event: SessionEvent): CardReceipt | null;
-  }): unknown;
+    init(header: unknown, inheritedEventCount: unknown): CardReceiptProjectionState;
+    apply(state: CardReceiptProjectionState, event: SessionEvent): CardReceiptProjectionState;
+  }): Promise<ProjectionHandleLike> | ProjectionHandleLike;
 }
+
+const CardReceiptProjectionStateSchema = z.object({
+  inheritedEventCount: z.number().int().nonnegative(),
+  receipt: z.union([CardReceiptSchema, z.null()]),
+  receiptSeq: z.number().int().nonnegative().nullable(),
+});
 
 /**
  * Append the card receipt to the child's log.
@@ -112,48 +128,74 @@ export function registerCardReceiptProjection(
   audit?: (message: string) => void,
 ): CardReceiptReader {
   let handle: ProjectionHandleLike | undefined;
+  let markReady: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
+  const fail = (error: unknown): void => {
+    audit?.(
+      'card receipt projection was not registered: ' +
+        (error instanceof Error ? error.message : String(error)),
+    );
+  };
   const registry = ctx.get('sessionProjections') as ProjectionRegistryLike | undefined;
   if (registry?.register === undefined) {
     audit?.('no session projection registry is mounted; card receipts resolve through bindings and committed text');
+    markReady();
   } else {
     const definition = {
       key: CARD_RECEIPT_PROJECTION_KEY,
-      stateVersion: CARD_RECEIPT_VERSION,
-      stateSchema: z.union([CardReceiptSchema, z.null()]),
-      init: () => null,
-      apply: (state: CardReceipt | null, event: SessionEvent): CardReceipt | null => {
+      stateVersion: CARD_RECEIPT_PROJECTION_STATE_VERSION,
+      stateSchema: CardReceiptProjectionStateSchema,
+      init: (_header: unknown, inheritedEventCount: unknown): CardReceiptProjectionState => ({
+        inheritedEventCount:
+          typeof inheritedEventCount === 'number'
+          && Number.isSafeInteger(inheritedEventCount)
+          && inheritedEventCount >= 0
+            ? inheritedEventCount
+            : 0,
+        receipt: null,
+        receiptSeq: null,
+      }),
+      apply: (state: CardReceiptProjectionState, event: SessionEvent): CardReceiptProjectionState => {
+        if (event.seq < state.inheritedEventCount) return state;
         const record = pluginRecordOf(event);
         if (record === undefined || record.type !== CARD_RECEIPT_RECORD_TYPE) return state;
         const parsed = CardReceiptSchema.safeParse(record.data);
-        return parsed.success ? parsed.data : state;
+        if (!parsed.success) return state;
+        if (state.receipt === null || state.receiptSeq === null) {
+          return { ...state, receipt: parsed.data, receiptSeq: event.seq };
+        }
+        if (event.seq <= state.receiptSeq) return state;
+        if (parsed.data.boundAt < state.receipt.boundAt) return state;
+        return { ...state, receipt: parsed.data, receiptSeq: event.seq };
       },
     };
     try {
-      void Promise.resolve(registry.register(definition)).then(
+      const registration = registry.register(definition);
+      void Promise.resolve(registration).then(
         (registered) => {
-          if (typeof (registered as ProjectionHandleLike | undefined)?.stateOf === 'function') {
-            handle = registered as ProjectionHandleLike;
+          if (typeof registered?.stateOf === 'function') {
+            handle = registered;
           }
+          markReady();
         },
         (error: unknown) => {
-          audit?.(
-            'card receipt projection was not registered: ' +
-              (error instanceof Error ? error.message : String(error)),
-          );
+          fail(error);
+          markReady();
         },
       );
     } catch (error) {
-      audit?.(
-        'card receipt projection was not registered: ' +
-          (error instanceof Error ? error.message : String(error)),
-      );
+      fail(error);
+      markReady();
     }
   }
   return {
+    ready,
     receiptOf(session: Session): CardReceipt | undefined {
       if (handle === undefined) return undefined;
       try {
-        const parsed = CardReceiptSchema.safeParse(handle.stateOf(session));
+        const parsed = CardReceiptSchema.safeParse(handle.stateOf(session)?.receipt);
         return parsed.success ? parsed.data : undefined;
       } catch {
         return undefined;

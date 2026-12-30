@@ -889,7 +889,8 @@ export async function dispatchSubagentClose(
     };
   }
   try {
-    const outcome = await closeResident(String(parent.id), request.childSessionId);
+    const childAgent = deps.agents?.get(SessionId(request.childSessionId));
+    const outcome = await closeResident(String(parent.id), request.childSessionId, childAgent);
     if (outcome === 'not-tracked') {
       return {
         ok: false,

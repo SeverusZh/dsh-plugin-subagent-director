@@ -33,3 +33,41 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  host-compat:
+    name: real host compatibility (${{ matrix.dsh }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh:
+          - '0.3.0-rc.4'
+          - '0.4.0-alpha.1'
+          - '0.4.0-rc.2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Pack local candidate
+        id: pack
+        run: |
+          set -euo pipefail
+          TGZ="$(npm pack --pack-destination "$RUNNER_TEMP" --silent | tail -n 1)"
+          test -f "$RUNNER_TEMP/$TGZ"
+          echo "tgz=$RUNNER_TEMP/$TGZ" >> "$GITHUB_OUTPUT"
+      - name: Verify real host compatibility
+        env:
+          DSH_HOST_VERSION: ${{ matrix.dsh }}
+          CANDIDATE_TGZ: ${{ steps.pack.outputs.tgz }}
+        run: node scripts/verify-dsh-host.mjs --tgz "$CANDIDATE_TGZ" --expect "$DSH_HOST_VERSION"
