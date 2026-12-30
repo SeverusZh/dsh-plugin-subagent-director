@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const STABLE_VERSION = /^\d+\.\d+\.\d+$/;
-const BETA_VERSION = /^\d+\.\d+\.\d+-beta\.\d+$/;
+const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$(?![\s\S])/;
+const BETA_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-beta\.(0|[1-9]\d*)$(?![\s\S])/;
 
 export function resolveReleaseChannel(tag, packageVersion) {
   if (typeof tag !== 'string' || !tag.startsWith('v') || tag.length <= 1) {

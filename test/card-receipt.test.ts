@@ -90,13 +90,19 @@ describe('card receipt projection', () => {
     const harness = await projectionHarness();
     const definition = harness.definition()!;
     expect(definition.key).toBe(CARD_RECEIPT_PROJECTION_KEY);
-    const initial = definition.init({}, 0) as { inheritedEventCount: number; receipt: unknown };
-    expect(initial).toEqual({ inheritedEventCount: 0, receipt: null });
+    const initial = definition.init({}, 0) as {
+      inheritedEventCount: number;
+      receipt: unknown;
+      receiptSeq: unknown;
+    };
+    expect(initial).toEqual({ inheritedEventCount: 0, receipt: null, receiptSeq: null });
     const folded = definition.apply(initial, eventOf(CARD_RECEIPT_RECORD_TYPE, receipt)) as {
       inheritedEventCount: number;
       receipt: unknown;
+      receiptSeq: unknown;
     };
     expect(folded.receipt).toMatchObject({ cardId: 'alpha', boundAt: 1000 });
+    expect(folded.receiptSeq).toBe(0);
     expect(definition.apply(folded, eventOf('user/message', receipt))).toBe(folded);
   });
 
@@ -116,8 +122,9 @@ describe('card receipt projection', () => {
     const initial = definition.init({ agentPreset: 'standard' }, 2) as {
       inheritedEventCount: number;
       receipt: unknown;
+      receiptSeq: unknown;
     };
-    expect(initial).toEqual({ inheritedEventCount: 2, receipt: null });
+    expect(initial).toEqual({ inheritedEventCount: 2, receipt: null, receiptSeq: null });
     const inherited = definition.apply(initial, eventOf(CARD_RECEIPT_RECORD_TYPE, receipt, 1)) as {
       inheritedEventCount: number;
       receipt: unknown;
@@ -132,11 +139,60 @@ describe('card receipt projection', () => {
     expect(own.inheritedEventCount).toBe(2);
   });
 
+  it('keeps a newer confirmed receipt when a later event carries an older snapshot', async () => {
+    const harness = await projectionHarness();
+    const definition = harness.definition()!;
+    const initial = definition.init({ agentPreset: 'standard' }, 1) as {
+      inheritedEventCount: number;
+      receipt: unknown;
+      receiptSeq: unknown;
+    };
+    const newer = definition.apply(initial, eventOf(CARD_RECEIPT_RECORD_TYPE, {
+      ...receipt,
+      cardId: 'newer',
+      cardName: 'Newer',
+      boundAt: 200,
+    }, 2)) as { receipt: { cardId: string; boundAt: number } | null; receiptSeq: unknown };
+    expect(newer.receipt).toMatchObject({ cardId: 'newer', boundAt: 200 });
+    expect(newer.receiptSeq).toBe(2);
+    const lateOld = definition.apply(newer, eventOf(CARD_RECEIPT_RECORD_TYPE, {
+      ...receipt,
+      cardId: 'late-old',
+      cardName: 'Late Old',
+      boundAt: 100,
+    }, 4)) as { receipt: { cardId: string; boundAt: number } | null; receiptSeq: unknown };
+    expect(lateOld).toBe(newer);
+    expect(lateOld.receipt).toMatchObject({ cardId: 'newer', boundAt: 200 });
+    const replayEarlier = definition.apply(newer, eventOf(CARD_RECEIPT_RECORD_TYPE, {
+      ...receipt,
+      cardId: 'earlier-seq',
+      cardName: 'Earlier',
+      boundAt: 300,
+    }, 1)) as unknown;
+    expect(replayEarlier).toBe(newer);
+    const newerAgain = definition.apply(newer, eventOf(CARD_RECEIPT_RECORD_TYPE, {
+      ...receipt,
+      cardId: 'after',
+      cardName: 'After',
+      boundAt: 300,
+    }, 5)) as { receipt: { cardId: string } | null; receiptSeq: unknown };
+    expect(newerAgain.receipt).toMatchObject({ cardId: 'after' });
+    expect(newerAgain.receiptSeq).toBe(5);
+    const sameClock = definition.apply(newerAgain as never, eventOf(CARD_RECEIPT_RECORD_TYPE, {
+      ...receipt,
+      cardId: 'same-ms',
+      cardName: 'Same',
+      boundAt: 300,
+    }, 6)) as { receipt: { cardId: string } | null; receiptSeq: unknown };
+    expect(sameClock.receipt).toMatchObject({ cardId: 'same-ms' });
+    expect(sameClock.receiptSeq).toBe(6);
+  });
+
   it('reads the projected receipt once the handle is ready', async () => {
     const harness = await projectionHarness();
-    harness.setState({ inheritedEventCount: 0, receipt });
+    harness.setState({ inheritedEventCount: 0, receipt, receiptSeq: 0 });
     expect(harness.reader.receiptOf(sessionOf('child-1'))).toMatchObject({ cardId: 'alpha' });
-    harness.setState({ inheritedEventCount: 0, receipt: { cardId: 'broken' } });
+    harness.setState({ inheritedEventCount: 0, receipt: { cardId: 'broken' }, receiptSeq: 0 });
     expect(harness.reader.receiptOf(sessionOf('child-1'))).toBeUndefined();
   });
 

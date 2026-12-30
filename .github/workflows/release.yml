@@ -38,14 +38,45 @@ jobs:
         run: npm run build
       - name: Pack
         run: npm pack
+      - name: Check npm version
+        id: npm_preflight
+        env:
+          VERSION: ${{ steps.channel.outputs.version }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          err_file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-view.err.$$"
+          if out=$(npm view "$NAME@$VERSION" version --json --loglevel=silent 2>"$err_file"); then
+            rc=0
+          else
+            rc=$?
+          fi
+          err="$(<"$err_file")"
+          result=$(NPM_VIEW_STATUS="$rc" NPM_VIEW_STDOUT="$out" NPM_VIEW_STDERR="$err" NPM_VIEW_VERSION="$VERSION" NPM_VIEW_NAME="$NAME" node scripts/release-precheck.mjs npm-view) || exit 1
+          printf '%s\n' "$result" >> "$GITHUB_OUTPUT"
+      - name: Check GitHub Release
+        id: gh_preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
+        run: |
+          err_file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-release-view.err.$$"
+          if out=$(gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease 2>"$err_file"); then
+            rc=0
+          else
+            rc=$?
+          fi
+          err="$(<"$err_file")"
+          result=$(GH_VIEW_STATUS="$rc" GH_VIEW_STDOUT="$out" GH_VIEW_STDERR="$err" GITHUB_REF_NAME="$GITHUB_REF_NAME" PRERELEASE="$PRERELEASE" node scripts/release-precheck.mjs gh-release) || exit 1
+          printf '%s\n' "$result" >> "$GITHUB_OUTPUT"
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           CHANNEL: ${{ steps.channel.outputs.channel }}
+          EXISTS: ${{ steps.npm_preflight.outputs.exists }}
         run: |
           NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
-          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+          if [ "$EXISTS" = "true" ]; then
             echo "$NAME@$VERSION already published; skipping"
           elif [ "$CHANNEL" = "beta" ]; then
             npm publish ./*.tgz --access public --tag beta
@@ -56,8 +87,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ steps.channel.outputs.prerelease }}
+          EXISTS: ${{ steps.gh_preflight.outputs.exists }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          if [ "$EXISTS" = "true" ]; then
             echo "release $GITHUB_REF_NAME already exists; skipping"
           elif [ "$PRERELEASE" = "true" ]; then
             gh release create "$GITHUB_REF_NAME" ./*.tgz --generate-notes --title "$GITHUB_REF_NAME" --prerelease

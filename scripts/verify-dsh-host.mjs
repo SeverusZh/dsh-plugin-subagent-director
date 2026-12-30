@@ -11,6 +11,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -69,7 +70,55 @@ export const inject = ['tools', 'subagents'];
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function checkForkContract(hostRoot) {
+async function checkPluginForkReceiptProjection(session, pluginReceiptEntry) {
+  if (pluginReceiptEntry === undefined || pluginReceiptEntry === '') {
+    throw new Error('fork probe requires the packaged card receipt projection module');
+  }
+  const plugin = await import(pathToFileURL(pluginReceiptEntry).href);
+  if (typeof plugin.registerCardReceiptProjection !== 'function') {
+    throw new Error('packaged card receipt module does not export registerCardReceiptProjection');
+  }
+  let definition;
+  const reader = plugin.registerCardReceiptProjection({
+    get: (name) => name === 'sessionProjections'
+      ? {
+        register: async (candidate) => {
+          definition = candidate;
+          return { stateOf: () => null };
+        },
+      }
+      : undefined,
+  }, () => {});
+  await reader.ready;
+  if (definition === undefined) throw new Error('packaged card receipt projection was not registered');
+  const parentReceipt = { version: 1, cardId: 'w4-parent-card', cardName: 'W4 Parent', systemPrompt: 'PARENT', boundAt: 100 };
+  const ownReceipt = { version: 1, cardId: 'w4-own-card', cardName: 'W4 Own', systemPrompt: 'OWN', boundAt: 200 };
+  const receiptType = plugin.CARD_RECEIPT_RECORD_TYPE;
+  const parentEvents = [{ type: receiptType, seq: 0, time: 10, ignorable: true, data: parentReceipt }];
+  const seed = session.buildForkSeed(parentEvents, 0);
+  const inheritedEventCount = 1;
+  if (seed[inheritedEventCount]?.type !== 'session/end-seed') {
+    throw new Error('receipt fork seed is missing the inherited cut marker');
+  }
+  const header = session.buildSessionHeader('w4-plugin-fork-child', { isSeeded: true, agentPreset: 'standard' });
+  let state = definition.init(header, inheritedEventCount);
+  for (const event of seed) state = definition.apply(state, event);
+  if (state.receipt !== null) {
+    throw new Error('fork inherited parent receipt leaked into child projection: ' + JSON.stringify(state.receipt));
+  }
+  const ownEvent = { type: receiptType, seq: seed.length, time: 20, ignorable: true, data: ownReceipt };
+  state = definition.apply(state, ownEvent);
+  if (state.receipt?.cardId !== 'w4-own-card') {
+    throw new Error('fork own receipt was not projected: ' + JSON.stringify(state.receipt));
+  }
+  const lateParentEvent = { type: receiptType, seq: seed.length + 1, time: 30, ignorable: true, data: parentReceipt };
+  state = definition.apply(state, lateParentEvent);
+  if (state.receipt?.cardId !== 'w4-own-card') {
+    throw new Error('late older parent receipt replaced the newer own receipt: ' + JSON.stringify(state.receipt));
+  }
+}
+
+async function checkForkContract(hostRoot, pluginReceiptEntry) {
   if (hostRoot === undefined || hostRoot === '') return 'skipped';
   let session;
   let definition;
@@ -109,13 +158,14 @@ async function checkForkContract(hostRoot) {
   if (state !== 'started') {
     throw new Error('inherited turn/start did not lock the forked preset: ' + String(state));
   }
+  await checkPluginForkReceiptProjection(session, pluginReceiptEntry);
   return 'ok';
 }
 
 async function providerLifecycle(ctx, config, resultPath) {
   const providerName = String(config.customProvider ?? '');
   const expectedTool = String(config.expectedTool ?? '');
-  const forkCheck = await checkForkContract(String(config.hostRoot ?? ''));
+  const forkCheck = await checkForkContract(String(config.hostRoot ?? ''), config.pluginReceiptEntry);
   if (providerName === '' || expectedTool === '') {
     throw new Error('provider lifecycle probe requires customProvider and expectedTool');
   }
@@ -248,7 +298,7 @@ export async function apply(ctx, config = {}) {
   let forkCheck = 'skipped';
   if (!expectAbsent) {
     try {
-      forkCheck = await checkForkContract(String(config.hostRoot ?? ''));
+      forkCheck = await checkForkContract(String(config.hostRoot ?? ''), config.pluginReceiptEntry);
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
       forkCheck = 'failed';
@@ -562,7 +612,7 @@ function writeProbe(root, name, config, pluginOverride) {
   return { patchPath, resultPath };
 }
 
-function runProbe({ env, dshBin, root, name, expectAbsent, mode, pluginOverride, pluginRoot }) {
+function runProbe({ env, dshBin, root, name, expectAbsent, mode, pluginOverride, pluginRoot, pluginReceiptEntry }) {
   const config = expectAbsent
     ? { timeoutMs: 30000, settleMs: 1500, requiredTools: REQUIRED_TOOLS, expectAbsent: true, hostRoot: join(root, 'host') }
     : mode === 'provider'
@@ -572,10 +622,16 @@ function runProbe({ env, dshBin, root, name, expectAbsent, mode, pluginOverride,
         customProvider: 'w4-probe-provider',
         expectedTool: 'subagent_role_probe',
         hostRoot: join(root, 'host'),
+        ...(pluginReceiptEntry === undefined ? {} : { pluginReceiptEntry }),
       }
       : mode === 'close'
         ? { mode: 'close', timeoutMs: 30000, pluginRoot: pluginRoot ?? '' }
-        : { timeoutMs: 30000, requiredTools: REQUIRED_TOOLS, hostRoot: join(root, 'host') };
+        : {
+          timeoutMs: 30000,
+          requiredTools: REQUIRED_TOOLS,
+          hostRoot: join(root, 'host'),
+          ...(pluginReceiptEntry === undefined ? {} : { pluginReceiptEntry }),
+        };
   const { patchPath, resultPath } = writeProbe(root, name, config, pluginOverride);
   const boot = runProcess(
     process.execPath,
@@ -732,6 +788,13 @@ async function verify(options) {
     }
     printProgress(`installed ${installedManifest.name}@${installedManifest.version} inside isolated profile`);
 
+    const probePluginDir = join(root, 'host', '.w4-plugin-receipt-probe');
+    mkdirSync(probePluginDir, { recursive: true });
+    for (const file of ['card-receipt.js', 'card-types.js']) {
+      copyFileSync(join(installedReal, 'lib', file), join(probePluginDir, file));
+    }
+    const pluginReceiptEntry = join(probePluginDir, 'card-receipt.js');
+
     const appBootEntry = createRequire(hostManifestPath).resolve('@deepseek-ai/dsh-app-boot');
     const appBoot = await import(pathToFileURL(appBootEntry).href);
     if (typeof appBoot.getDshRuntimeVersion !== 'function' || typeof appBoot.evaluatePluginCompatibility !== 'function') {
@@ -769,7 +832,7 @@ async function verify(options) {
     }
     printProgress('composed profile config contains subagent-director and subagent-director-bridge entries');
 
-    const probe = runProbe({ env, dshBin, root, name: 'present', expectAbsent: false });
+    const probe = runProbe({ env, dshBin, root, name: 'present', expectAbsent: false, pluginReceiptEntry });
     if (expected === '0.4.0-rc.2' && probe.forkCheck !== 'ok') {
       fail(`fork inheritance check did not pass on ${expected}: ${JSON.stringify(probe.forkCheck)}`, JSON.stringify(probe, null, 2));
     }
@@ -783,6 +846,7 @@ async function verify(options) {
       expectAbsent: false,
       mode: 'provider',
       pluginOverride: { subagentProvider: 'w4-probe-provider', toolName: 'subagent_role_probe' },
+      pluginReceiptEntry,
     });
     if (expected === '0.4.0-rc.2' && providerProbe.forkCheck !== 'ok') {
       fail(`fork inheritance check did not pass during provider probe on ${expected}`, JSON.stringify(providerProbe, null, 2));

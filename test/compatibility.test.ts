@@ -13,13 +13,17 @@ const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
   devDependencies: Record<string, string>;
   dsh: { compatibility: { dshReleases: Record<string, string> } };
 };
+const PUBLISHABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?$(?![\s\S])/;
 const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')) as {
+  version?: string;
   packages: Record<string, { version?: string; resolved?: string; devDependencies?: Record<string, string> }>;
 };
 
 describe('DSH 0.4.0-rc.2 compatibility declarations', () => {
-  it('declares the beta version and accepts 0.4.0-rc.2 through the exact host gate', () => {
-    expect(pkg.version).toBe('0.12.2-beta.0');
+  it('declares a publishable version and accepts 0.4.0-rc.2 through the exact host gate', () => {
+    expect(pkg.version).toMatch(PUBLISHABLE_VERSION);
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages['']?.version).toBe(pkg.version);
     expect(pkg.engines.dsh).toBeTruthy();
     expect(semver.satisfies('0.4.0-rc.2', pkg.engines.dsh, { includePrerelease: true })).toBe(true);
     expect(semver.satisfies('0.4.0-rc.2', pkg.engines.dsh)).toBe(true);

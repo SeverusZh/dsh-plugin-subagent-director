@@ -350,8 +350,9 @@ export async function apply(ctx: Context, config: import('./config.js').Director
         const binding = cards.binding(String(session.id));
         if (binding === undefined) return;
         const existing = cardReceipts.receiptOf(session);
-        if (existing !== undefined && existing.cardId === binding.cardId && existing.boundAt === binding.createdAt) {
-          return;
+        if (existing !== undefined) {
+          if (existing.cardId === binding.cardId && existing.boundAt === binding.createdAt) return;
+          if (existing.boundAt > binding.createdAt) return;
         }
         const written = writeCardReceipt(session, {
           version: CARD_RECEIPT_VERSION,

@@ -271,4 +271,35 @@ describe('layered prompt injection on the real host registry', () => {
     const log = session.snapshotEvents();
     expect(log.some((event) => (event.type as string) === CARD_RECEIPT_RECORD_TYPE)).toBe(true);
   });
+
+  it('keeps a newer confirmed receipt when a late resume binding is older', async () => {
+    const session = childSession('resume-child');
+    const agent = agentOf(session, ['subagent_role']);
+    await cards.beginBinding({
+      sessionId: 'resume-child',
+      cardId: 'zeta',
+      cardName: 'Zeta',
+      systemPrompt: 'ZETA ROLE',
+      createdAt: 200,
+    });
+    ctx.emit('agent/created', { agent } as never);
+    await settle();
+    const first = await systemPrompt.assemble({ session, agent });
+    expect(sectionText(first, CARD_PROMPT_SECTION_NAME)).toContain('ZETA ROLE');
+    expect(session.snapshotEvents().filter((event) => (event.type as string) === CARD_RECEIPT_RECORD_TYPE)).toHaveLength(1);
+
+    await cards.beginBinding({
+      sessionId: 'resume-child',
+      cardId: 'alpha',
+      cardName: 'Alpha',
+      systemPrompt: 'ALPHA ROLE',
+      createdAt: 100,
+    });
+    ctx.emit('agent/created', { agent, source: 'resume' } as never);
+    await settle();
+    const second = await systemPrompt.assemble({ session, agent });
+    expect(sectionText(second, CARD_PROMPT_SECTION_NAME)).toContain('ZETA ROLE');
+    expect(sectionText(second, CARD_PROMPT_SECTION_NAME)).not.toContain('ALPHA ROLE');
+    expect(session.snapshotEvents().filter((event) => (event.type as string) === CARD_RECEIPT_RECORD_TYPE)).toHaveLength(1);
+  });
 });

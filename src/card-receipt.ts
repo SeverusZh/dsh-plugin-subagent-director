@@ -24,7 +24,7 @@ export const CARD_RECEIPT_RECORD_TYPE = 'plugin:subagent-director/card-prompt';
 /** Host-only projection key for the receipt. */
 export const CARD_RECEIPT_PROJECTION_KEY = 'subagent-director/card-prompt';
 
-const CARD_RECEIPT_PROJECTION_STATE_VERSION = 2;
+const CARD_RECEIPT_PROJECTION_STATE_VERSION = 3;
 
 /** Receipt schema version. */
 export const CARD_RECEIPT_VERSION = 1;
@@ -66,6 +66,7 @@ export interface CardReceiptReader {
 interface CardReceiptProjectionState {
   readonly inheritedEventCount: number;
   readonly receipt: CardReceipt | null;
+  readonly receiptSeq: number | null;
 }
 
 interface ProjectionHandleLike {
@@ -85,6 +86,7 @@ interface ProjectionRegistryLike {
 const CardReceiptProjectionStateSchema = z.object({
   inheritedEventCount: z.number().int().nonnegative(),
   receipt: z.union([CardReceiptSchema, z.null()]),
+  receiptSeq: z.number().int().nonnegative().nullable(),
 });
 
 /**
@@ -153,13 +155,20 @@ export function registerCardReceiptProjection(
             ? inheritedEventCount
             : 0,
         receipt: null,
+        receiptSeq: null,
       }),
       apply: (state: CardReceiptProjectionState, event: SessionEvent): CardReceiptProjectionState => {
         if (event.seq < state.inheritedEventCount) return state;
         const record = pluginRecordOf(event);
         if (record === undefined || record.type !== CARD_RECEIPT_RECORD_TYPE) return state;
         const parsed = CardReceiptSchema.safeParse(record.data);
-        return parsed.success ? { ...state, receipt: parsed.data } : state;
+        if (!parsed.success) return state;
+        if (state.receipt === null || state.receiptSeq === null) {
+          return { ...state, receipt: parsed.data, receiptSeq: event.seq };
+        }
+        if (event.seq <= state.receiptSeq) return state;
+        if (parsed.data.boundAt < state.receipt.boundAt) return state;
+        return { ...state, receipt: parsed.data, receiptSeq: event.seq };
       },
     };
     try {
